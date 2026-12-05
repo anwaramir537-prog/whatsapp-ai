@@ -105,6 +105,7 @@ async function initBaileys(userId, io, opts = {}) {
     }
     if (connection === 'open') {
       entry.status = 'connected';
+      try { sock.sendPresenceUpdate('available').catch(() => {}); } catch {}
       emitUser(io, id, 'wa:status', { status: 'connected', userId: id });
       console.log('✅ WhatsApp Connected (Baileys) userId=', id);
     } else if (connection === 'close') {
@@ -183,6 +184,7 @@ async function initBaileys(userId, io, opts = {}) {
       // Smart-reply pipeline: FAQ -> AI
       console.log('🔹 Using user FAQ for smart reply');
       emitUser(io, id, 'wa:typing', { userId: id, to: from, typing: true });
+      try { await sock.presenceSubscribe(from); } catch {}
       try { await sock.sendPresenceUpdate('composing', from); } catch {}
       const reply = await smartReply({ userId: id, text, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
@@ -231,6 +233,7 @@ async function sendTypingAndReply(userId, jid, text) {
   const id = String(userId);
   const sock = sessions.get(id)?.sock;
   if (!sock) throw new Error('No socket');
+  try { await sock.presenceSubscribe(jid); } catch {}
   try { await sock.sendPresenceUpdate('composing', jid); } catch {}
   await new Promise((r) => setTimeout(r, 2500));
   await sock.sendMessage(jid, { text });
