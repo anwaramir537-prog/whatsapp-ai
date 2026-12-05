@@ -8,7 +8,7 @@ services:
     env: node
     region: oregon   # (choose closest region if needed)
     plan: free
-    branch: production
+    branch: main
     rootDir: backend
 
     buildCommand: "npm install"
@@ -21,28 +21,29 @@ services:
       - key: PORT
         value: 8080
 
-      # 🔹 MongoDB connection (Atlas)
+      # MongoDB connection (Atlas) - set in Render dashboard
       - key: MONGODB_URI
-        value: "<Your MongoDB Atlas connection string>"
+        sync: false
 
-      # 🔹 JWT for login sessions
+      # JWT for login sessions - Render generates a random value
       - key: JWT_SECRET
-        value: "mySuperSecret"
+        generateValue: true
 
-      # 🔹 Client URL (frontend on Vercel)
+      # Client URL (frontend on Vercel)
       - key: CLIENT_URL
         value: "https://wrap-ai.vercel.app"
       - key: CLIENT_ORIGIN
         value: "https://wrap-ai.vercel.app"
 
-      # 🔹 AI Provider (Groq)
+      # AI Provider (Groq)
       - key: AI_PROVIDER
         value: "groq"
 
+      # Groq API key - set in Render dashboard
       - key: GROQ_API_KEY
-        value: "<Your Groq API Key>"
+        sync: false
 
-      # 🔹 Optional: Gemini or DeepSeek backup keys
+      # Optional: Gemini or DeepSeek backup keys
       - key: GEMINI_API_KEY
         value: ""
 
