@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { initBaileys, getStatus, sendTypingAndReply } = require('../services/whatsappBaileys');
+const { initBaileys, getStatus, sendTypingAndReply, requestPairing } = require('../services/whatsappBaileys');
 
 function authDir(userId) {
   const base = process.env.SESSION_PATH || path.resolve(process.cwd(), 'sessions');
@@ -18,6 +18,20 @@ exports.connectWhatsApp = async (req, res) => {
     res.json({ status });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'connect failed' });
+  }
+};
+
+exports.requestPairing = async (req, res) => {
+  try {
+    const userId = String(req.params.userId);
+    if (req.user && req.user.id !== userId) return res.status(403).json({ error: 'forbidden' });
+    const phone = req.body?.phone;
+    if (!phone) return res.status(400).json({ error: 'phone required' });
+    const io = req.app.get('io');
+    const out = await requestPairing(userId, phone, io);
+    res.json(out);
+  } catch (e) {
+    res.status(500).json({ error: e?.message || 'pairing failed' });
   }
 };
 
