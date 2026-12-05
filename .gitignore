@@ -4,5 +4,7 @@ backend/sessions
 backend/uploads
 .env
 *.env
+*.log
+*.exe
 .DS_Store
 Thumbs.db
