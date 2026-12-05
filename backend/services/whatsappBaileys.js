@@ -237,9 +237,35 @@ async function sendTypingAndReply(userId, jid, text) {
   try { await sock.sendPresenceUpdate('paused', jid); } catch {}
 }
 
+async function requestPairing(userId, phone, io) {
+  const id = String(userId);
+  const num = String(phone || '').replace(/\D/g, '');
+  if (!num) throw new Error('phone required');
+  // End any existing session and wipe its auth so a fresh, unregistered
+  // pairing socket starts (pairing codes only work for unregistered creds).
+  const existing = sessions.get(id);
+  if (existing?.sock) {
+    try { existing.sock.end?.(); } catch {}
+    sessions.delete(id);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  clearAuthDir(sessionPath(id));
+  const entry = await initBaileys(id, io);
+  const sock = entry.sock;
+  if (!sock) throw new Error('socket not created');
+  // Give the socket a moment to start connecting before requesting the code
+  await new Promise((r) => setTimeout(r, 3000));
+  const raw = await sock.requestPairingCode(num);
+  if (!raw) throw new Error('no pairing code returned');
+  const code = String(raw).replace(/(.{4})(?=.)/g, '$1-');
+  entry.status = 'pairing';
+  try { io && emitUser(io, id, 'wa:status', { status: 'pairing', userId: id }); } catch {}
+  return { code };
+}
+
 function getStatus(userId) {
   const s = sessions.get(String(userId));
   return s?.status || 'not_initialized';
 }
 
-module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel };
+module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing };
