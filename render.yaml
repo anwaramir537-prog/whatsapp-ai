@@ -31,9 +31,9 @@ services:
 
       # Client URL (frontend on Vercel)
       - key: CLIENT_URL
-        value: "https://wrap-ai.vercel.app"
+        value: "https://whatsapp-ai-ashy.vercel.app"
       - key: CLIENT_ORIGIN
-        value: "https://wrap-ai.vercel.app"
+        value: "https://whatsapp-ai-ashy.vercel.app"
 
       # AI Provider (Groq)
       - key: AI_PROVIDER
