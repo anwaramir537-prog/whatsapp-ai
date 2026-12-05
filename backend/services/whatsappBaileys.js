@@ -98,6 +98,10 @@ async function initBaileys(userId, io, opts = {}) {
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', (update) => {
+    // Ignore events from a stale socket that a newer session has replaced;
+    // otherwise the old socket's close handler deletes/clobbers the new session
+    // (this was killing pairing codes before they could be entered).
+    if (sessions.get(id) !== entry) return;
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
       console.info('📷 QR received (not printed). Emitting to UI...', { userId: id });
@@ -250,7 +254,8 @@ async function requestPairing(userId, phone, io) {
   if (existing?.sock) {
     try { existing.sock.end?.(); } catch {}
     sessions.delete(id);
-    await new Promise((r) => setTimeout(r, 500));
+    // Let the old socket's close events settle before starting the new one
+    await new Promise((r) => setTimeout(r, 1500));
   }
   clearAuthDir(sessionPath(id));
   const entry = await initBaileys(id, io);
