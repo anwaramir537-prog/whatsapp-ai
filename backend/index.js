@@ -4,7 +4,7 @@ const http = require('http');
 const cors = require('cors');
 const morgan = require('morgan');
 const { Server } = require('socket.io');
-const { connectWhatsApp, getStatus, resetWhatsApp, sendMessage } = require('./controllers/whatsappBaileysController');
+const { connectWhatsApp, getStatus, resetWhatsApp, sendMessage, requestPairing } = require('./controllers/whatsappBaileysController');
 const { uploadMiddleware, uploadFAQ, listFAQ, importFAQCSV, createFAQ, updateFAQ, deleteFAQ } = require('./controllers/faqController');
 const { register, login } = require('./controllers/authController');
 const { socketAuth } = require('./middleware/auth');
@@ -37,13 +37,14 @@ app.post('/api/auth/login', login);
 
 // WhatsApp routes (Baileys)
 app.post('/api/whatsapp/connect/:userId', connectWhatsApp);
+app.post('/api/whatsapp/pairing/:userId', requestPairing);
 app.get('/api/whatsapp/status/:userId', authMiddleware, getStatus);
 app.post('/api/whatsapp/reset/:userId', authMiddleware, resetWhatsApp);
 app.post('/api/whatsapp/send/:userId', authMiddleware, sendMessage);
 
 // FAQ routes
 app.post('/api/faq/upload/:userId', authMiddleware, uploadMiddleware, uploadFAQ);
-app.post('/api/faq/import/csv/:userId', authMiddleware, uploadMiddleware, importFAQCSV);
+app.post('/api/faq/import/csv/:userId', authMiddleware, importFAQCSV);
 app.get('/api/faq/:userId', authMiddleware, listFAQ);
 app.post('/api/faq/:userId', authMiddleware, createFAQ);
 app.put('/api/faq/:userId/:id', authMiddleware, updateFAQ);
