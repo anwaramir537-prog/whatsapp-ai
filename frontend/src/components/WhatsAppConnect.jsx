@@ -10,6 +10,10 @@ export default function WhatsAppConnect({ onConnected, fullPage = false }) {
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [pairingCode, setPairingCode] = useState(null)
+  const [pairingError, setPairingError] = useState('')
+  const [pairingLoading, setPairingLoading] = useState(false)
 
   const fetchStatus = async () => {
     try {
@@ -39,6 +43,28 @@ export default function WhatsAppConnect({ onConnected, fullPage = false }) {
       setError(msg)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const getPairingCode = async () => {
+    setPairingError('')
+    setPairingCode(null)
+    setPairingLoading(true)
+    try {
+      const num = String(phone || '').replace(/\D/g, '')
+      if (!num) { setPairingError('Please enter your WhatsApp number with country code (e.g. 923001234567)'); return }
+      const { data } = await api.post(`/whatsapp/pairing/${user.id}`, { phone: num })
+      if (data?.code) {
+        setPairingCode(data.code)
+        setStatus('pairing')
+      } else {
+        setPairingError('No code returned — please try again')
+      }
+    } catch (e) {
+      const msg = e?.response?.data?.message || e?.response?.data?.error || 'Pairing failed'
+      setPairingError(msg)
+    } finally {
+      setPairingLoading(false)
     }
   }
 
@@ -101,6 +127,24 @@ export default function WhatsAppConnect({ onConnected, fullPage = false }) {
       {status === 'qr' && !qr && (
         <div className="mt-2 text-sm text-gray-600">QR generating... please wait</div>
       )}
+      <div className="mt-4 pt-3 border-t">
+        <div className="font-medium text-sm">No second screen? Link with a code instead</div>
+        <p className="text-sm text-gray-600 mt-1">Enter your WhatsApp number with country code (e.g. 923001234567). We will show an 8-digit code — enter it in WhatsApp: Linked Devices → Link a Device → "Link with phone number instead".</p>
+        <div className="flex gap-2 mt-2">
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="923001234567" inputMode="numeric" className="flex-1 border rounded px-3 py-2" />
+          <button onClick={getPairingCode} disabled={pairingLoading} className="px-3 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">
+            {pairingLoading ? 'Getting code...' : 'Get code'}
+          </button>
+        </div>
+        {pairingError && <div className="mt-2 text-sm text-red-600">{pairingError}</div>}
+        {pairingCode && (
+          <div className="mt-3 text-center">
+            <div className="text-sm text-gray-600">Your linking code:</div>
+            <div className="text-3xl font-bold tracking-widest mt-1">{pairingCode}</div>
+            <div className="text-sm text-gray-600 mt-1">Enter it in WhatsApp now — codes expire quickly.</div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
