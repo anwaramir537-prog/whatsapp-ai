@@ -156,6 +156,10 @@ async function initBaileys(userId, io, opts = {}) {
       if (!up) return;
       if (up?.key?.fromMe) return; // ignore our own messages
       const from = up.key.remoteJid;
+      // WhatsApp now hides many numbers behind @lid addresses. Messages
+      // deliver fine to a LID, but "typing..." presence often does not, so
+      // presence goes to the real phone-number JID (remoteJidAlt) when given.
+      const presenceJid = (from && from.endsWith('@lid') && up.key.remoteJidAlt) ? up.key.remoteJidAlt : from;
       const isGroup = from?.endsWith('@g.us');
       if (isGroup) return;
       const text = up.message?.conversation 
@@ -188,14 +192,14 @@ async function initBaileys(userId, io, opts = {}) {
       // Smart-reply pipeline: FAQ -> AI
       console.log('🔹 Using user FAQ for smart reply');
       emitUser(io, id, 'wa:typing', { userId: id, to: from, typing: true });
-      try { await sock.presenceSubscribe(from); } catch {}
-      try { await sock.sendPresenceUpdate('composing', from); } catch {}
+      try { await sock.presenceSubscribe(presenceJid); } catch {}
+      try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
       const reply = await smartReply({ userId: id, text, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const appendLabel = String(process.env.WA_APPEND_PROVIDER_LABEL || 'true').toLowerCase() === 'true';
       const label = reply.provider ? `ai (${reply.provider})` : (reply.source === 'ai' ? 'ai' : reply.source || '');
       const outText = appendLabel && reply.source === 'ai' ? `${reply.text}\n\n${label}` : reply.text;
-      await sendTypingAndReply(id, from, outText);
+      await sendTypingAndReply(id, from, outText, presenceJid);
       console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
       // Try to send TTS voice note (PTT)
       try {
@@ -225,7 +229,9 @@ async function initBaileys(userId, io, opts = {}) {
     } catch (e) {
       console.error('messages.upsert error:', e?.message || e);
     } finally {
-      try { await sock.sendPresenceUpdate('paused', m?.messages?.[0]?.key?.remoteJid); } catch {}
+      const key0 = m?.messages?.[0]?.key;
+      const pausedJid = (key0?.remoteJid && key0.remoteJid.endsWith('@lid') && key0.remoteJidAlt) ? key0.remoteJidAlt : key0?.remoteJid;
+      try { await sock.sendPresenceUpdate('paused', pausedJid); } catch {}
       emitUser(io, id, 'wa:typing', { userId: id, to: m?.messages?.[0]?.key?.remoteJid, typing: false });
     }
   });
@@ -233,15 +239,16 @@ async function initBaileys(userId, io, opts = {}) {
   return entry;
 }
 
-async function sendTypingAndReply(userId, jid, text) {
+async function sendTypingAndReply(userId, jid, text, presenceJid) {
   const id = String(userId);
   const sock = sessions.get(id)?.sock;
   if (!sock) throw new Error('No socket');
-  try { await sock.presenceSubscribe(jid); } catch {}
-  try { await sock.sendPresenceUpdate('composing', jid); } catch {}
+  const pj = presenceJid || jid;
+  try { await sock.presenceSubscribe(pj); } catch {}
+  try { await sock.sendPresenceUpdate('composing', pj); } catch {}
   await new Promise((r) => setTimeout(r, 2500));
   await sock.sendMessage(jid, { text });
-  try { await sock.sendPresenceUpdate('paused', jid); } catch {}
+  try { await sock.sendPresenceUpdate('paused', pj); } catch {}
 }
 
 async function requestPairing(userId, phone, io) {
