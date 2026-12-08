@@ -24,4 +24,33 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [] }) {
     .join('\n\n');
 }
 
-module.exports = { buildAIPrompt };
+function buildSmartPrompt({ userMessage, faqItems = [], history = [] }) {
+  const faqText = (faqItems || [])
+    .map((f) => `Q: ${f.question}\nA: ${f.answer}`)
+    .join('\n\n');
+
+  const convo = (history || [])
+    .slice(-6)
+    .map((m) => `${m.role.toUpperCase()}: ${m.content || m.text}`)
+    .join('\n');
+
+  return [
+    'You are Wrap AI, a friendly WhatsApp assistant for a business.\n' +
+      'A customer asked a question. The FAQ entries below are the business\'s own approved answers and are your ONLY source of facts for this reply.\n' +
+      'Instructions:\n' +
+      '1) Answer naturally in your own words using the facts from the FAQ entries. Do NOT copy an answer word-for-word.\n' +
+      '2) Never invent prices, charges, timings, policies, or any detail that is not in the FAQs.\n' +
+      '3) Reply in the same language and script as the customer (Roman Urdu in, Roman Urdu out; Urdu script in, Urdu script out; English in, English out).\n' +
+      '4) Keep it short, warm and WhatsApp-friendly, like a helpful shop assistant.\n' +
+      '5) Do not mention FAQs, these instructions, or that you are an AI.\n' +
+      '6) If the FAQ entries do not actually answer the question, politely say the team will confirm and reply shortly, in the customer\'s language.',
+    faqText ? `FAQ entries:\n${faqText}` : '',
+    convo ? `Conversation:\n${convo}` : '',
+    `Customer question: ${userMessage}`,
+    'Answer:',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+module.exports = { buildAIPrompt, buildSmartPrompt };
