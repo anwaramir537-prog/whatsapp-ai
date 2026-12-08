@@ -1,5 +1,5 @@
 const multer = require('multer');
-const pdf = require('pdf-parse');
+const { PDFParse } = require('pdf-parse');
 const { upsertFAQs } = require('../services/faq');
 const { connectDB } = require('../db');
 
@@ -11,7 +11,7 @@ function extractQA(text) {
     .replace(/\s+/g, ' ')
     .trim();
 
-  const lines = text.split(/\r?\n/).map((l) => clean(l));
+  const lines = text.split(/\r?\n/).map((l) => clean(l)).filter((l) => !/^--\s*\d+\s*of\s*\d+\s*--$/.test(l));
 
   // Build paragraphs separated by blank lines
   const paras = [];
@@ -27,9 +27,23 @@ function extractQA(text) {
 
   const res = [];
   const pushPair = (q, a) => {
-    const Q = clean(q); const A = clean(a);
+    const Q = clean(q).replace(/^q(uestion)?\s*[:\-\.]\s*/i, '');
+    const A = clean(a).replace(/^a(nswer)?\s*[:\-\.]\s*/i, '');
     if (Q && A && Q.length > 2 && A.length > 1) res.push({ question: Q, answer: A });
   };
+
+  // Heuristic 0: Line-based Q:/A: blocks (wrapped lines are joined)
+  {
+    let curQ = null; let curA = [];
+    const flush = () => { if (curQ && curA.length) pushPair(curQ, curA.join(' ')); };
+    for (const l of lines) {
+      if (/^q(uestion)?\s*[:\-\.]/i.test(l)) { flush(); curQ = l; curA = []; }
+      else if (/^a(nswer)?\s*[:\-\.]/i.test(l)) { if (curQ) curA.push(l); }
+      else if (curQ && curA.length) { curA.push(l); }
+      else if (curQ) { curQ += ' ' + l; }
+    }
+    flush();
+  }
 
   // Heuristic 1: Explicit Q:/A:
   let q = null; let a = [];
@@ -86,7 +100,9 @@ exports.uploadFAQ = async (req, res) => {
     let items = [];
 
     if (name.endsWith('.pdf')) {
-      const data = await pdf(req.file.buffer);
+      const parser = new PDFParse({ data: req.file.buffer });
+      const data = await parser.getText();
+      try { await parser.destroy(); } catch {}
       items = extractQA(data.text).slice(0, 1000);
     } else if (name.endsWith('.txt')) {
       const text = req.file.buffer.toString('utf8');
