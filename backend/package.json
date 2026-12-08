@@ -23,7 +23,7 @@
     "morgan": "^1.10.1",
     "multer": "^1.4.5-lts.1",
     "node-fetch": "^3.3.2",
-    "pdf-parse": "^1.1.4",
+    "pdf-parse": "^2.4.5",
     "pino": "^10.1.0",
     "prisma": "^5.20.0",
     "puppeteer": "^24.29.0",
