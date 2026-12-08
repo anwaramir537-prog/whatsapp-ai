@@ -3,6 +3,7 @@ const fs = require('fs');
 const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const { smartReply } = require('./smartReply');
+const { findMediaForMessage } = require('./productMedia');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
 const { synthesizeTTSAudio } = require('./tts');
@@ -188,6 +189,35 @@ async function initBaileys(userId, io, opts = {}) {
         const s = await Settings.findOne({ userId: id }).lean();
         if (s) { aiEnabled = !!s.aiEnabled; if (typeof s.faqThreshold === 'number') threshold = s.faqThreshold; }
       } catch {}
+
+      // Product media: a customer asking for a product picture/video gets
+      // the seller's uploaded media for that product, if one matches.
+      try {
+        const media = await findMediaForMessage(id, text);
+        if (media) {
+          try { await sock.presenceSubscribe(presenceJid); } catch {}
+          try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+          const mediaCaption = media.caption || media.name;
+          if (media.kind === 'video') {
+            await sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption });
+          } else {
+            await sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
+          }
+          console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: `[${media.kind}] ${media.name}`, source: 'media' });
+            await Chat.updateOne(
+              { userId: id, contactId: from },
+              { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
+              { upsert: true }
+            );
+          } catch {}
+          return;
+        }
+      } catch (e) {
+        console.warn('Product media failed:', e?.message || e);
+      }
 
       // Smart-reply pipeline: FAQ -> AI
       console.log('🔹 Using user FAQ for smart reply');
