@@ -1,26 +1,64 @@
 const fetch = global.fetch || require('node-fetch');
 
-async function synthesizeTTSAudio(text, opts = {}) {
+// Voice-note TTS for WhatsApp replies.
+// Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
+// otherwise OpenAI when OPENAI_API_KEY is set. TTS_PROVIDER can force either
+// ("elevenlabs" or "openai"). Throws when no provider is configured — the
+// caller treats voice notes as best-effort.
+
+const ELEVENLABS_DEFAULT_VOICE = '21m00Tcm4TlvDq8ikWAM'; // premade voice "Rachel" — override with ELEVENLABS_VOICE_ID
+const MAX_TTS_CHARS = 1000;
+
+function trimForSpeech(text) {
+  const t = String(text || '').trim();
+  if (t.length <= MAX_TTS_CHARS) return t;
+  const cut = t.slice(0, MAX_TTS_CHARS);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > 200 ? cut.slice(0, lastSpace) : cut).trim();
+}
+
+async function synthesizeWithElevenLabs(text) {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
+  const voiceId = process.env.ELEVENLABS_VOICE_ID || ELEVENLABS_DEFAULT_VOICE;
+  const model = process.env.ELEVENLABS_TTS_MODEL || 'eleven_multilingual_v2';
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`;
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'xi-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      text,
+      model_id: model,
+      voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+    }),
+  });
+  if (!r.ok) {
+    let err;
+    try { err = await r.json(); } catch {}
+    const detail = err && err.detail;
+    const msg = (detail && (detail.message || detail)) || r.statusText || 'elevenlabs tts request failed';
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  const arrayBuf = await r.arrayBuffer();
+  return Buffer.from(arrayBuf);
+}
+
+async function synthesizeWithOpenAI(text) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('OPENAI_API_KEY missing');
   const model = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
   const voice = process.env.OPENAI_TTS_VOICE || 'alloy';
-  const format = 'mp3';
   const url = 'https://api.openai.com/v1/audio/speech';
-
-  const body = {
-    model,
-    voice,
-    input: text,
-    format,
-  };
   const r = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ model, voice, input: text, format: 'mp3' }),
   });
   if (!r.ok) {
     let err;
@@ -29,6 +67,22 @@ async function synthesizeTTSAudio(text, opts = {}) {
   }
   const arrayBuf = await r.arrayBuffer();
   return Buffer.from(arrayBuf);
+}
+
+async function synthesizeTTSAudio(text, opts = {}) {
+  const input = trimForSpeech(text);
+  if (!input) throw new Error('nothing to speak');
+  const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
+  if (provider === 'openai') return synthesizeWithOpenAI(input);
+  if (provider === 'elevenlabs' || process.env.ELEVENLABS_API_KEY) {
+    try {
+      return await synthesizeWithElevenLabs(input);
+    } catch (e) {
+      if (process.env.OPENAI_API_KEY) return synthesizeWithOpenAI(input);
+      throw e;
+    }
+  }
+  return synthesizeWithOpenAI(input);
 }
 
 module.exports = { synthesizeTTSAudio };
