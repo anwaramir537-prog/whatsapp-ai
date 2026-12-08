@@ -1,0 +1,68 @@
+const ProductMedia = require('../models/ProductMedia');
+const { normalize } = require('./faq');
+
+// Words that signal the customer wants to SEE a product
+const MEDIA_WORDS = new Set([
+  'picture', 'pictures', 'photo', 'photos', 'pic', 'pics', 'image', 'images',
+  'video', 'videos', 'clip', 'clips', 'tasveer', 'tasaveer', 'tasvir',
+]);
+const VIDEO_WORDS = new Set(['video', 'videos', 'clip', 'clips']);
+const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir']);
+
+function tokens(text) {
+  return normalize(text).split(' ').filter(Boolean);
+}
+
+function wantsMedia(text) {
+  return tokens(text).some((t) => MEDIA_WORDS.has(t));
+}
+
+function requestedKind(text) {
+  const toks = tokens(text);
+  if (toks.some((t) => VIDEO_WORDS.has(t))) return 'video';
+  if (toks.some((t) => IMAGE_WORDS.has(t))) return 'image';
+  return null;
+}
+
+// Find the product media a customer is asking for, or null.
+// A match needs media intent (picture/video/photo/tasveer...) plus the
+// product's name (or most of its name + keyword tokens) in the message.
+async function findMediaForMessage(userId, text) {
+  if (!wantsMedia(text)) return null;
+  const msg = new Set(tokens(text));
+  const items = await ProductMedia.find({ userId }).lean();
+  if (!items.length) return null;
+
+  // Score per term: the product name is one term, each keyword is its own
+  // term. A term matches by the fraction of its words present in the
+  // message, so a customer using any single keyword ("sneakers") or the
+  // full product name ("a9 camera") matches cleanly.
+  const scored = [];
+  for (const it of items) {
+    const terms = [it.name, ...(it.keywords || [])].filter(Boolean);
+    let score = 0;
+    for (const term of terms) {
+      const tt = [...new Set(tokens(term))];
+      if (!tt.length) continue;
+      const hit = tt.filter((t) => msg.has(t)).length;
+      score = Math.max(score, hit / tt.length);
+    }
+    if (score >= 0.6) scored.push({ item: it, score });
+  }
+
+  if (scored.length) {
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored[0].score;
+    const tied = scored.filter((s) => top - s.score < 0.01);
+    const kind = requestedKind(text);
+    const preferred = kind && tied.find((s) => s.item.kind === kind);
+    return (preferred || tied[0]).item;
+  }
+
+  // Media asked for but no product named: with a single product there is
+  // no ambiguity, so send that one.
+  if (items.length === 1) return items[0];
+  return null;
+}
+
+module.exports = { findMediaForMessage, wantsMedia, requestedKind };
