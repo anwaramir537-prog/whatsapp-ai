@@ -13,6 +13,7 @@ const { history, analytics } = require('./controllers/chatController');
 const { getSettings, updateSettings } = require('./controllers/settingsController');
 const { getLogLevel, setLogLevel } = require('./controllers/configController');
 const { ask } = require('./controllers/aiController');
+const { mediaUploadMiddleware, uploadMedia, listMedia, deleteMedia } = require('./controllers/mediaController');
 const { connectDB } = require('./db');
 
 const app = express();
@@ -49,6 +50,11 @@ app.get('/api/faq/:userId', authMiddleware, listFAQ);
 app.post('/api/faq/:userId', authMiddleware, createFAQ);
 app.put('/api/faq/:userId/:id', authMiddleware, updateFAQ);
 app.delete('/api/faq/:userId/:id', authMiddleware, deleteFAQ);
+
+// Product media routes
+app.post('/api/media/:userId', authMiddleware, mediaUploadMiddleware, uploadMedia);
+app.get('/api/media/:userId', authMiddleware, listMedia);
+app.delete('/api/media/:userId/:id', authMiddleware, deleteMedia);
 
 // Chat routes
 app.get('/api/chat/history/:userId', authMiddleware, history);
