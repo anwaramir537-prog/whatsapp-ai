@@ -171,6 +171,11 @@ async function initBaileys(userId, io, opts = {}) {
         || up.message?.videoMessage?.caption 
         || '';
       if (!text) return;
+      // Let the customer see the message was read (blue ticks) and that we
+      // are online, like a person opening the chat before replying. (The
+      // account's own WhatsApp privacy settings can still hide these.)
+      try { await sock.readMessages([up.key]); } catch {}
+      try { await sock.sendPresenceUpdate('available', presenceJid); } catch {}
       console.log(`📩 Incoming message from userId ${id}`);
       emitUser(io, id, 'wa:incoming', { userId: id, from, text });
 
