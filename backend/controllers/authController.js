@@ -2,10 +2,25 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { connectDB } = require('../db');
 const User = require('../models/User');
+const { planStatus, isAdminEmail, TRIAL_DAYS, DAY } = require('../utils/plan');
 
 function sign(user) {
   const payload = { id: user._id.toString(), email: user.email };
   return jwt.sign(payload, process.env.JWT_SECRET || 'change_me', { expiresIn: '7d' });
+}
+
+function publicUser(user) {
+  const st = planStatus(user);
+  return {
+    id: user._id.toString(),
+    email: user.email,
+    name: user.name,
+    plan: st.plan,
+    isAdmin: st.isAdmin,
+    planActive: st.active,
+    daysLeft: st.daysLeft,
+    planExpiresAt: st.expiresAt ? st.expiresAt.toISOString() : null,
+  };
 }
 
 exports.register = async (req, res) => {
@@ -16,9 +31,17 @@ exports.register = async (req, res) => {
     const exists = await User.findOne({ email });
     if (exists) return res.status(409).json({ error: 'email exists' });
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await User.create({ email, passwordHash, name });
+    const admin = isAdminEmail(email);
+    const user = await User.create({
+      email,
+      passwordHash,
+      name,
+      plan: admin ? 'standard' : 'trial',
+      planExpiresAt: admin ? null : new Date(Date.now() + TRIAL_DAYS * DAY),
+      isAdmin: admin,
+    });
     const token = sign(user);
-    res.json({ token, user: { id: user._id.toString(), email, name } });
+    res.json({ token, user: publicUser(user) });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'register failed' });
   }
@@ -33,9 +56,29 @@ exports.login = async (req, res) => {
     if (!user) return res.status(401).json({ error: 'invalid credentials' });
     const ok = await bcrypt.compare(password, user.passwordHash);
     if (!ok) return res.status(401).json({ error: 'invalid credentials' });
+    // An email on the ADMIN_EMAILS list becomes admin on login (never locked).
+    if (isAdminEmail(user.email) && !user.isAdmin) {
+      try {
+        user.isAdmin = true;
+        user.plan = 'standard';
+        user.planExpiresAt = null;
+        await user.save();
+      } catch {}
+    }
     const token = sign(user);
-    res.json({ token, user: { id: user._id.toString(), email, name: user.name } });
+    res.json({ token, user: publicUser(user) });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'login failed' });
+  }
+};
+
+exports.me = async (req, res) => {
+  try {
+    await connectDB();
+    const user = await User.findById(req.user?.id);
+    if (!user) return res.status(404).json({ error: 'user not found' });
+    res.json({ user: publicUser(user) });
+  } catch (e) {
+    res.status(500).json({ error: e?.message || 'me failed' });
   }
 };
