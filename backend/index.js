@@ -14,6 +14,7 @@ const { getSettings, updateSettings } = require('./controllers/settingsControlle
 const { getLogLevel, setLogLevel } = require('./controllers/configController');
 const { ask } = require('./controllers/aiController');
 const { mediaUploadMiddleware, uploadMedia, listMedia, deleteMedia } = require('./controllers/mediaController');
+const { createLink, listLinks, deleteLink } = require('./controllers/linksController');
 const { connectDB } = require('./db');
 const { restoreAllSessions } = require('./services/whatsappBaileys');
 
@@ -56,6 +57,11 @@ app.delete('/api/faq/:userId/:id', authMiddleware, deleteFAQ);
 app.post('/api/media/:userId', authMiddleware, mediaUploadMiddleware, uploadMedia);
 app.get('/api/media/:userId', authMiddleware, listMedia);
 app.delete('/api/media/:userId/:id', authMiddleware, deleteMedia);
+
+// Business link routes
+app.post('/api/links/:userId', authMiddleware, createLink);
+app.get('/api/links/:userId', authMiddleware, listLinks);
+app.delete('/api/links/:userId/:id', authMiddleware, deleteLink);
 
 // Chat routes
 app.get('/api/chat/history/:userId', authMiddleware, history);
