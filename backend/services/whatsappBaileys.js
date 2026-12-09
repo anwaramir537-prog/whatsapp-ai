@@ -4,6 +4,7 @@ const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
+const { findLinkForMessage } = require('./businessLinks');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -224,6 +225,29 @@ async function initBaileys(userId, io, opts = {}) {
         }
       } catch (e) {
         console.warn('Product media failed:', e?.message || e);
+      }
+
+      // Business links: a customer asking for a website / page / store link
+      // gets the seller's saved link for it, if one matches.
+      try {
+        const link = await findLinkForMessage(id, text);
+        if (link) {
+          const out = `Ye raha ${link.label} ka link:\n${link.url}`;
+          await sendTypingAndReply(id, from, out, presenceJid);
+          console.log(`🔗 Business link sent: ${link.label}`);
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: out, source: 'link' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: out, source: 'link' });
+            await Chat.updateOne(
+              { userId: id, contactId: from },
+              { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
+              { upsert: true }
+            );
+          } catch {}
+          return;
+        }
+      } catch (e) {
+        console.warn('Business link failed:', e?.message || e);
       }
 
       // Smart-reply pipeline: FAQ -> AI

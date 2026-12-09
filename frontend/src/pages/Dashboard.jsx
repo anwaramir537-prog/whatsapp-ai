@@ -8,6 +8,7 @@ import SettingsPanel from '../components/SettingsPanel'
 import AIChat from '../components/AIChat'
 import FAQManager from '../components/FAQManager'
 import ProductMedia from '../components/ProductMedia'
+import BusinessLinks from '../components/BusinessLinks'
 import SEO from '../components/SEO'
 
 export default function Dashboard() {
@@ -75,6 +76,7 @@ export default function Dashboard() {
           <FAQUpload />
           <FAQManager />
           <ProductMedia />
+          <BusinessLinks />
           <WhatsAppConnect />
           <a href="/link-whatsapp" className="text-sm text-indigo-600 underline">Open linking screen</a>
           <div className="pt-2">
