@@ -15,6 +15,7 @@ const { getLogLevel, setLogLevel } = require('./controllers/configController');
 const { ask } = require('./controllers/aiController');
 const { mediaUploadMiddleware, uploadMedia, listMedia, deleteMedia } = require('./controllers/mediaController');
 const { connectDB } = require('./db');
+const { restoreAllSessions } = require('./services/whatsappBaileys');
 
 const app = express();
 
@@ -107,6 +108,7 @@ process.on('unhandledRejection', (reason) => {
 
 server.listen(PORT, HOST, async () => {
   await connectDB();
+  restoreAllSessions(io).catch(() => {});
   console.log(`Server running on http://${HOST}:${PORT}`);
   console.log('Use /api/whatsapp/connect/:userId then listen for io events: wa:qr, wa:status, wa:incoming');
 });

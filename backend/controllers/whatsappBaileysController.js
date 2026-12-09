@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { initBaileys, getStatus, sendTypingAndReply, requestPairing } = require('../services/whatsappBaileys');
+const { clearMongoAuth } = require('../services/mongoAuthState');
 
 function authDir(userId) {
   const base = process.env.SESSION_PATH || path.resolve(process.cwd(), 'sessions');
@@ -68,6 +69,7 @@ exports.resetWhatsApp = async (req, res) => {
     if (fs.existsSync(dir)) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
     }
+    try { await clearMongoAuth(userId); } catch {}
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'reset failed' });

@@ -4,6 +4,7 @@ const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
+const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
 const { synthesizeTTSAudio } = require('./tts');
@@ -29,7 +30,7 @@ function summarizeError(err) {
   return { statusCode, message, details };
 }
 
-const sessions = new Map(); // userId -> { sock, status, authPath, logger }
+const sessions = new Map(); // userId -> { sock, status, clearAuth, logger }
 // Track message retry counters to help Baileys decrypt older/stale messages
 const msgRetryCounterMap = {};
 
@@ -77,8 +78,9 @@ async function initBaileys(userId, io, opts = {}) {
   const id = String(userId);
   if (sessions.get(id)?.sock) return sessions.get(id);
 
-  const authPath = sessionPath(id);
-  const { state, saveCreds } = await useMultiFileAuthState(authPath);
+  // Auth state lives in MongoDB (not the ephemeral disk), so the session
+  // survives server restarts and redeploys.
+  const { state, saveCreds } = await useMongoAuthState(id);
   const { version } = await fetchLatestBaileysVersion();
 
   const logger = pino({ level: getGlobalLogLevel() });
@@ -93,12 +95,12 @@ async function initBaileys(userId, io, opts = {}) {
     retryRequestDelayMs: 2500,
   });
 
-  const entry = { sock, status: 'initializing', authPath, logger };
+  const entry = { sock, status: 'initializing', clearAuth: () => clearMongoAuth(id), logger };
   sessions.set(id, entry);
 
   sock.ev.on('creds.update', saveCreds);
 
-  sock.ev.on('connection.update', (update) => {
+  sock.ev.on('connection.update', async (update) => {
     // Ignore events from a stale socket that a newer session has replaced;
     // otherwise the old socket's close handler deletes/clobbers the new session
     // (this was killing pairing codes before they could be entered).
@@ -122,7 +124,7 @@ async function initBaileys(userId, io, opts = {}) {
 
       // Auto-clean on 401 (auth rejection) then reinit to re-emit a fresh QR automatically
       if (Number(statusCode) === 401) {
-        clearAuthDir(entry.authPath);
+        try { await entry.clearAuth?.(); } catch {}
         sessions.delete(id);
         console.log('🔁 401 auth rejected — cleared session and reinitializing in 1s...');
         setTimeout(() => initBaileys(id, io).catch(() => {}), 1000);
@@ -293,7 +295,8 @@ async function requestPairing(userId, phone, io) {
     // Let the old socket's close events settle before starting the new one
     await new Promise((r) => setTimeout(r, 1500));
   }
-  clearAuthDir(sessionPath(id));
+  await clearMongoAuth(id);
+  clearAuthDir(sessionPath(id)); // legacy on-disk session, if any
   const entry = await initBaileys(id, io);
   const sock = entry.sock;
   if (!sock) throw new Error('socket not created');
@@ -312,4 +315,19 @@ function getStatus(userId) {
   return s?.status || 'not_initialized';
 }
 
-module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing };
+// On server boot: bring back every WhatsApp session whose credentials are
+// stored in the database, so bots reconnect by themselves after a restart
+// instead of waiting for someone to open the dashboard.
+async function restoreAllSessions(io) {
+  try {
+    const ids = await listStoredUserIds();
+    for (const uid of ids) {
+      try { await initBaileys(uid, io); } catch (e) { console.warn('restore session failed', uid, e?.message); }
+    }
+    if (ids.length) console.log(`♻️ Restored ${ids.length} WhatsApp session(s) from database`);
+  } catch (e) {
+    console.warn('restoreAllSessions failed:', e?.message);
+  }
+}
+
+module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing, restoreAllSessions };
