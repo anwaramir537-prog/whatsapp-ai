@@ -62,7 +62,7 @@ export default function FAQManager() {
   return (
     <div className="p-4 border rounded bg-white space-y-2">
       <div className="font-semibold">FAQ Manager</div>
-      <div className="flex gap-2 items-center">
+      <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
         <input className="border rounded px-2 py-1 flex-1" placeholder="Question" value={q} onChange={e=>setQ(e.target.value)} />
         <input className="border rounded px-2 py-1 flex-1" placeholder="Answer" value={a} onChange={e=>setA(e.target.value)} />
         <button onClick={add} className="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
@@ -87,7 +87,7 @@ function Row({ item, onSave, onDel }) {
   const [question, setQuestion] = useState(item.question)
   const [answer, setAnswer] = useState(item.answer)
   return (
-    <div className="py-2 flex items-start gap-2">
+    <div className="py-2 flex flex-col sm:flex-row sm:items-start gap-2">
       <input className="border rounded px-2 py-1 flex-1" value={question} onChange={e=>setQuestion(e.target.value)} />
       <input className="border rounded px-2 py-1 flex-1" value={answer} onChange={e=>setAnswer(e.target.value)} />
       <button onClick={()=>onSave(item._id, question, answer)} className="px-2 py-1 border rounded">Save</button>
