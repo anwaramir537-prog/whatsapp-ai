@@ -226,9 +226,8 @@ async function initBaileys(userId, io, opts = {}) {
       try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
       const reply = await smartReply({ userId: id, text, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
-      const appendLabel = String(process.env.WA_APPEND_PROVIDER_LABEL || 'true').toLowerCase() === 'true';
-      const label = reply.provider ? `ai (${reply.provider})` : (reply.source === 'ai' ? 'ai' : reply.source || '');
-      const outText = appendLabel && reply.source === 'ai' ? `${reply.text}\n\n${label}` : reply.text;
+      const label = reply.source || '';
+      const outText = reply.text;
       await sendTypingAndReply(id, from, outText, presenceJid);
       console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
       // Try to send TTS voice note (PTT)
