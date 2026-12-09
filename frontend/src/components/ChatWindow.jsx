@@ -54,8 +54,8 @@ export default function ChatWindow() {
   }
 
   return (
-    <div className="grid grid-cols-3 gap-4">
-      <div className="col-span-1 border rounded bg-white overflow-auto">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="md:col-span-1 border rounded bg-white overflow-auto max-h-56 md:max-h-none">
         {chats.map(c => (
           <div key={c._id} onClick={() => setSelected(c)} className={`p-3 cursor-pointer border-b ${selected?._id === c._id ? 'bg-gray-100' : ''}`}>
             <div className="font-semibold">{c.contactId}</div>
@@ -63,7 +63,7 @@ export default function ChatWindow() {
           </div>
         ))}
       </div>
-      <div className="col-span-2 flex flex-col border rounded bg-white">
+      <div className="md:col-span-2 flex flex-col border rounded bg-white min-h-[320px]">
         <div className="flex-1 p-4 space-y-2 overflow-auto">
           {selected?.messages?.map((m, idx) => (
             <div key={idx} className={`flex ${m.role === 'user' ? 'justify-start' : 'justify-end'}`}>
