@@ -69,11 +69,6 @@ export default function ChatWindow() {
             <div key={idx} className={`flex ${m.role === 'user' ? 'justify-start' : 'justify-end'}`}>
               <div className={`max-w-[70%] px-3 py-2 rounded ${m.role === 'user' ? 'bg-gray-200' : 'bg-green-200'}`}>
                 <div className="text-sm whitespace-pre-wrap">{m.text}</div>
-                {m.responseType && (
-                  <div className="text-[10px] text-gray-600 mt-1">
-                    {m.provider ? `${m.responseType} (${m.provider})` : m.responseType}
-                  </div>
-                )}
               </div>
             </div>
           ))}
