@@ -8,6 +8,8 @@ const { findLinkForMessage } = require('./businessLinks');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
+const User = require('../models/User');
+const { planStatus } = require('../utils/plan');
 const { synthesizeTTSAudio } = require('./tts');
 const Message = require('../models/Message');
 const Chat = require('../models/Chat');
@@ -196,6 +198,17 @@ async function initBaileys(userId, io, opts = {}) {
       try {
         const s = await Settings.findOne({ userId: id }).lean();
         if (s) { aiEnabled = !!s.aiEnabled; if (typeof s.faqThreshold === 'number') threshold = s.faqThreshold; }
+      } catch {}
+
+      // Plan lock: an expired trial/plan stops auto-replies silently (the
+      // seller can still read and reply manually). Admins and legacy
+      // accounts without a stored expiry are never locked.
+      try {
+        const owner = await User.findById(id).lean();
+        if (owner && !planStatus(owner).active) {
+          console.log(`🔒 Plan expired for userId ${id} — auto-reply skipped`);
+          return;
+        }
       } catch {}
 
       // Product media: a customer asking for a product picture/video gets
