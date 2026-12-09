@@ -94,18 +94,12 @@ const STEPS = [
 const PLANS = [
   {
     name: 'Free Trial', price: 'Rs. 0', per: '7 days', popular: false,
-    points: ['20 FAQs', 'WhatsApp auto-reply', 'Smart text replies', 'Dashboard & analytics'],
+    points: ['All features unlocked', 'WhatsApp auto-reply', 'Smart replies + voice notes', 'Product photos & videos', 'Dashboard & analytics'],
     cta: 'Start Free Trial',
   },
   {
-    name: 'Basic', price: 'Rs. 1,500', per: '/month', popular: false,
-    points: ['50 FAQs', '24/7 AI replies', 'Smart Reply (natural answers)', 'Dashboard & analytics', 'Setup Rs. 2,000 one-time'],
-    badge: 'First 5 customers: setup FREE',
-    cta: 'Choose Basic',
-  },
-  {
-    name: 'Standard', price: 'Rs. 2,500', per: '/month', popular: true,
-    points: ['200 FAQs', 'Everything in Basic', 'Voice note replies', 'Product photos & videos', 'Monthly analytics report'],
+    name: 'Standard', price: 'Rs. 999', per: '/month', popular: true,
+    points: ['All features unlocked', '24/7 AI replies', 'Smart replies + voice notes', 'Product photos & videos', 'Business links', 'Dashboard & analytics'],
     cta: 'Choose Standard',
   },
 ]
@@ -114,8 +108,8 @@ const FAQS = [
   { q: 'Kya mujhe technical knowledge chahiye?', a: 'Bilkul nahi. Signup karein, WhatsApp connect karein, apne sawal-jawab upload karein — dashboard bohat simple hai, aur setup mein hum aap ki madad karte hain.' },
   { q: 'Kya mera WhatsApp number change hoga?', a: 'Nahi. Aap apna maujooda business number hi use karte hain — wahi number jis par customers pehle se message karte hain.' },
   { q: 'AI jawab kahan se deta hai?', a: 'Sirf aap ke diye hue FAQs se. Prices, delivery charges, return policy — jo aap likhein ge, AI usi ko samajh kar natural alfaz mein jawab deta hai. Apni taraf se rates invent nahi karta.' },
-  { q: 'Payment kaise karun ga?', a: 'JazzCash, EasyPaisa, Raast ya bank transfer — monthly advance. Koi card nahi chahiye.' },
-  { q: 'Voice note kis plan mein hai?', a: 'Voice note replies Standard plan mein hain. Free Trial aur Basic mein smart text replies milte hain.' },
+  { q: 'Payment kaise karun ga?', a: 'JazzCash ya SadaPay — monthly advance. Koi card nahi chahiye.' },
+  { q: 'Trial ke baad kya hota hai?', a: '7 din ke free trial mein sab features khulay hote hain. Trial khatam honay par auto-reply ruk jati hai — Standard package (Rs. 999/month) activate karte hi sab dobara chal parta hai.' },
   { q: 'Kya main FAQs baad mein badal sakta hoon?', a: 'Ji haan, kabhi bhi. Dashboard ke FAQ Manager se sawal-jawab add, edit ya delete karein — tabdeeli foran live ho jati hai.' },
 ]
 
