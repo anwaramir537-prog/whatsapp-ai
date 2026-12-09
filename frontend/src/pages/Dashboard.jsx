@@ -70,7 +70,7 @@ export default function Dashboard() {
         <button onClick={logout} className="px-3 py-2 border rounded">Logout</button>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="space-y-2">
           <FAQUpload />
           <FAQManager />
