@@ -6,7 +6,8 @@ const morgan = require('morgan');
 const { Server } = require('socket.io');
 const { connectWhatsApp, getStatus, resetWhatsApp, sendMessage, requestPairing } = require('./controllers/whatsappBaileysController');
 const { uploadMiddleware, uploadFAQ, listFAQ, importFAQCSV, createFAQ, updateFAQ, deleteFAQ } = require('./controllers/faqController');
-const { register, login } = require('./controllers/authController');
+const { register, login, me } = require('./controllers/authController');
+const { listUsers, activateUser } = require('./controllers/adminController');
 const { socketAuth } = require('./middleware/auth');
 const authMiddleware = require('./middleware/authMiddleware');
 const { history, analytics } = require('./controllers/chatController');
@@ -34,6 +35,11 @@ app.get('/', (_req, res) => res.send('🚀 WhatsApp Backend (Baileys) running'))
 // Auth
 app.post('/api/auth/register', register);
 app.post('/api/auth/login', login);
+app.get('/api/auth/me', authMiddleware, me);
+
+// Admin routes (plan activation)
+app.get('/api/admin/users', authMiddleware, listUsers);
+app.post('/api/admin/activate', authMiddleware, activateUser);
 
 // Protected routes
 // Note: connect endpoint is intentionally UNPROTECTED unless your UI always passes a token
