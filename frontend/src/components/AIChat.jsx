@@ -37,7 +37,6 @@ export default function AIChat() {
           <div key={i} className={`my-1 text-sm ${m.role === 'user' ? 'text-right' : 'text-left'}`}>
             <span className={`inline-block px-2 py-1 rounded ${m.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white border'}`}>
               {m.text}
-              {m.source && <span className="block text-[10px] text-gray-600">{m.source}</span>}
             </span>
           </div>
         ))}
