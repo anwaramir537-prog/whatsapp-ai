@@ -27,6 +27,17 @@ function requestedKind(text) {
   return null;
 }
 
+// With .lean(), Mongoose returns Buffer fields as BSON Binary objects, which
+// Baileys cannot send (it crashes reading toString of undefined). Convert
+// the stored bytes back into a real Node Buffer before returning.
+function withBuffer(item) {
+  if (item && item.data && !Buffer.isBuffer(item.data)) {
+    const raw = item.data.buffer || item.data;
+    item.data = Buffer.from(raw);
+  }
+  return item;
+}
+
 // Find the product media a customer is asking for, or null.
 // A match needs media intent (picture/video/photo/tasveer...) plus the
 // product's name (or most of its name + keyword tokens) in the message.
@@ -59,12 +70,12 @@ async function findMediaForMessage(userId, text) {
     const tied = scored.filter((s) => top - s.score < 0.01);
     const kind = requestedKind(text);
     const preferred = kind && tied.find((s) => s.item.kind === kind);
-    return (preferred || tied[0]).item;
+    return withBuffer((preferred || tied[0]).item);
   }
 
   // Media asked for but no product named: with a single product there is
   // no ambiguity, so send that one.
-  if (items.length === 1) return items[0];
+  if (items.length === 1) return withBuffer(items[0]);
   return null;
 }
 
