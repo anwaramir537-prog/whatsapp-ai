@@ -17,6 +17,43 @@ function trimForSpeech(text) {
   return (lastSpace > 200 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
+// Roman Urdu read by an English TTS voice comes out with wrong words and a
+// foreign accent. Convert the reply to Urdu script first (via Groq) so the
+// TTS pronounces it with Urdu phonetics. Best-effort: any failure, or text
+// that is already Urdu script, falls back to the original text.
+async function toUrduScript(text) {
+  if (/[\u0600-\u06FF]/.test(text)) return text;
+  const key = process.env.GROQ_API_KEY;
+  if (!key) return text;
+  try {
+    const model = process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b';
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You convert Roman Urdu (Urdu written in English letters) into Urdu script for text-to-speech. ' +
+              'Output ONLY the converted text, nothing else. Keep English words, brand names, numbers, prices and URLs exactly as they are. ' +
+              'Do not translate or change the meaning. If the text is plain English with no Roman Urdu, return it unchanged.',
+          },
+          { role: 'user', content: text },
+        ],
+      }),
+    });
+    const j = await r.json();
+    if (!r.ok) return text;
+    const out = (j?.choices?.[0]?.message?.content || '').trim();
+    return out || text;
+  } catch {
+    return text;
+  }
+}
+
 async function synthesizeWithElevenLabs(text) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
@@ -70,7 +107,7 @@ async function synthesizeWithOpenAI(text) {
 }
 
 async function synthesizeTTSAudio(text, opts = {}) {
-  const input = trimForSpeech(text);
+  const input = await toUrduScript(trimForSpeech(text));
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
