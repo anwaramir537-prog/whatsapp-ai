@@ -2,12 +2,15 @@ const ProductMedia = require('../models/ProductMedia');
 const { normalize } = require('./faq');
 
 // Words that signal the customer wants to SEE a product
+// Includes common Pakistani misspellings (vedio, foto, tasver...) — customers
+// write those at least as often as the correct spellings.
 const MEDIA_WORDS = new Set([
-  'picture', 'pictures', 'photo', 'photos', 'pic', 'pics', 'image', 'images',
-  'video', 'videos', 'clip', 'clips', 'tasveer', 'tasaveer', 'tasvir',
+  'picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images',
+  'video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips',
+  'tasveer', 'tasaveer', 'tasvir', 'tasver',
 ]);
-const VIDEO_WORDS = new Set(['video', 'videos', 'clip', 'clips']);
-const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir']);
+const VIDEO_WORDS = new Set(['video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips']);
+const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir', 'tasver']);
 
 function tokens(text) {
   return normalize(text).split(' ').filter(Boolean);
