@@ -22,7 +22,7 @@ async function synthesizeWithElevenLabs(text) {
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
   const voiceId = process.env.ELEVENLABS_VOICE_ID || ELEVENLABS_DEFAULT_VOICE;
   const model = process.env.ELEVENLABS_TTS_MODEL || 'eleven_multilingual_v2';
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`;
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=opus_48000_64`;
   const r = await fetch(url, {
     method: 'POST',
     headers: {
@@ -58,7 +58,7 @@ async function synthesizeWithOpenAI(text) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({ model, voice, input: text, format: 'mp3' }),
+    body: JSON.stringify({ model, voice, input: text, format: 'opus' }),
   });
   if (!r.ok) {
     let err;

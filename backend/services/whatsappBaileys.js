@@ -278,7 +278,7 @@ async function initBaileys(userId, io, opts = {}) {
       try {
         if (reply.text && reply.text.length > 0) {
           const audio = await synthesizeTTSAudio(reply.text);
-          await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/mpeg' });
+          await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
           console.log('🔊 Voice note sent');
         }
       } catch (e) {
