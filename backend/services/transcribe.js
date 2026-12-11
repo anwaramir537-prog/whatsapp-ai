@@ -16,8 +16,10 @@ async function transcribeAudio(buffer, mimetype) {
   const form = new FormData();
   form.append('file', new Blob([buffer], { type }), `voice.${ext}`);
   form.append('model', model);
-  // No language lock: customers speak Urdu, Roman Urdu (as Urdu speech),
-  // Punjabi or English — Whisper auto-detects.
+  form.append('language', process.env.GROQ_WHISPER_LANGUAGE || 'ur');
+  // Lock to Urdu: without this, Whisper often mis-detects Pakistani Urdu
+  // speech as Hindi and returns Devanagari, which then makes the AI reply
+  // in Hindi. English words inside Urdu speech still transcribe fine.
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },

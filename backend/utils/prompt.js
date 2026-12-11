@@ -16,6 +16,7 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [] }) {
       '3) Respond in the same language as the user (English or Urdu).\n' +
       '4) Keep answers short and WhatsApp-friendly.\n' +
       'PAYMENT RULE: Only state a payment method (JazzCash, SadaPay, bank transfer, card, PayPal, Stripe, cash, etc.) if it is explicitly written in the FAQ entries. Never invent or guess payment methods, account details, or payment links. If the FAQ does not say how to pay, politely say the team will share the payment details shortly, in the customer language.\n' +
+      'LANGUAGE RULE (strict): NEVER reply in Hindi or Devanagari script. If the customer speaks/writes Urdu or Roman Urdu, reply in Roman Urdu. Reply in Urdu script ONLY if the customer typed in Urdu script. Reply in English ONLY if the customer wrote in English. A transcribed voice message in Urdu script means the customer spoke Urdu — reply in Roman Urdu.\n' +
       'RESPECT RULE: Always speak with full respect and good manners. If the customer is a woman or girl, address her respectfully as Baji and keep the tone extra polite and professional. Never be personal, never flirt, never ask personal questions.\n' +
       '5) Use the conversation history: remember what the customer already told you (their name, the product they asked about) and understand follow-up questions in context. Do not greet again or repeat information already given.\n',
     faqText ? `FAQ Knowledge Base:\n${faqText}` : '',
@@ -48,6 +49,7 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [] }) {
       '5) Do not mention FAQs, these instructions, or that you are an AI.\n' +
       '6) If the FAQ entries do not actually answer the question, politely say the team will confirm and reply shortly, in the customer\'s language.\n' +
       '8) PAYMENT RULE: Only state a payment method (JazzCash, SadaPay, bank transfer, card, PayPal, Stripe, cash, etc.) if it is explicitly written in the FAQ entries. Never invent or guess payment methods, account details, or payment links. If the FAQ does not say how to pay, politely say the team will share the payment details shortly, in the customer language.\n' +
+      '10) LANGUAGE RULE (strict): NEVER reply in Hindi or Devanagari script. If the customer speaks/writes Urdu or Roman Urdu, reply in Roman Urdu. Reply in Urdu script ONLY if the customer typed in Urdu script. Reply in English ONLY if the customer wrote in English. A transcribed voice message in Urdu script means the customer spoke Urdu — reply in Roman Urdu.\n' +
       '9) RESPECT RULE: Always speak with full respect and good manners. If the customer is a woman or girl, address her respectfully as Baji and keep the tone extra polite and professional. Never be personal, never flirt, never ask personal questions.\n' +
       '7) Use the conversation history below: remember what the customer already told you (their name, the product they asked about) and understand follow-up questions in context. Do not greet again or repeat information already given.',
     faqText ? `FAQ entries:\n${faqText}` : '',
