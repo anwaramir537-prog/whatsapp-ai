@@ -6,7 +6,7 @@ const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
 const { maybeWelcomeHook } = require('./welcomeHook');
-const { transcribeAudio } = require('./transcribe');
+const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -185,7 +185,7 @@ async function initBaileys(userId, io, opts = {}) {
             logger: entry.logger,
             reuploadRequest: sock.updateMediaMessage,
           });
-          text = await transcribeAudio(buf, up.message.audioMessage.mimetype);
+          text = await toRomanUrdu(await transcribeAudio(buf, up.message.audioMessage.mimetype));
           console.log('🎙️ Voice message transcribed');
         } catch (e) {
           console.warn('Voice transcription failed:', e?.message || e);
