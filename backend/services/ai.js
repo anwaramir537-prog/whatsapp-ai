@@ -6,10 +6,14 @@ async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, s
   let lastErr;
   for (const p of order) {
     try {
-      if (p === 'groq') return await groq(prompt, system);
-      if (p === 'gemini') return await gemini(prompt, system);
-      if (p === 'deepseek') return await deepseek(prompt, system);
-    } catch (e) { lastErr = e; }
+      let out;
+      if (p === 'groq') out = await groq(prompt, system);
+      else if (p === 'gemini') out = await gemini(prompt, system);
+      else if (p === 'deepseek') out = await deepseek(prompt, system);
+      else continue;
+      console.log('🧠 AI provider used:', p);
+      return out;
+    } catch (e) { console.warn('AI provider failed:', p, e?.message || e); lastErr = e; }
   }
   if (lastErr) throw lastErr;
   throw new Error('no provider available');
