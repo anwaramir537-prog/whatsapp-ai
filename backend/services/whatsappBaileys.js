@@ -5,6 +5,7 @@ const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason
 const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
+const { maybeWelcomeHook } = require('./welcomeHook');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -210,6 +211,23 @@ async function initBaileys(userId, io, opts = {}) {
           return;
         }
       } catch {}
+
+      // Welcome hook: on the customer's first message of the day (PKT),
+      // send a short AI-written hook from the business's own knowledge
+      // FIRST, then continue with the normal reply below.
+      try {
+        const hook = await maybeWelcomeHook(id, from, text);
+        if (hook) {
+          await sendTypingAndReply(id, from, hook, presenceJid);
+          console.log('🎣 Welcome hook sent');
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: hook, source: 'hook' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: hook, source: 'hook' });
+          } catch {}
+        }
+      } catch (e) {
+        console.warn('Welcome hook failed:', e?.message || e);
+      }
 
       // Product media: a customer asking for a product picture/video gets
       // the seller's uploaded media for that product, if one matches.
