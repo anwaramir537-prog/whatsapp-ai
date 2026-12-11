@@ -5,6 +5,7 @@ const chatSchema = new mongoose.Schema(
     userId: { type: String, index: true, required: true },
     contactId: { type: String, index: true, required: true },
     lastMessageAt: { type: Date, index: true },
+    lastHookDate: { type: String, default: null }, // YYYY-MM-DD (PKT) of last welcome hook
     counters: {
       total: { type: Number, default: 0 },
       faq: { type: Number, default: 0 },
