@@ -17,7 +17,9 @@ const { ask } = require('./controllers/aiController');
 const { mediaUploadMiddleware, uploadMedia, listMedia, deleteMedia } = require('./controllers/mediaController');
 const { createLink, listLinks, deleteLink } = require('./controllers/linksController');
 const { connectDB } = require('./db');
-const { restoreAllSessions } = require('./services/whatsappBaileys');
+const { restoreAllSessions, sendRaw } = require('./services/whatsappBaileys');
+const { listOrders, updateOrderStatus } = require('./controllers/ordersController');
+const { startFollowUps } = require('./services/followUp');
 
 const app = express();
 
@@ -73,6 +75,10 @@ app.delete('/api/links/:userId/:id', authMiddleware, deleteLink);
 app.get('/api/chat/history/:userId', authMiddleware, history);
 app.get('/api/chat/analytics/:userId', authMiddleware, analytics);
 
+// Order routes
+app.get('/api/orders/:userId', authMiddleware, listOrders);
+app.put('/api/orders/:userId/:id', authMiddleware, updateOrderStatus);
+
 // Settings routes
 app.get('/api/settings/:userId', authMiddleware, getSettings);
 app.put('/api/settings/:userId', authMiddleware, updateSettings);
@@ -121,6 +127,7 @@ process.on('unhandledRejection', (reason) => {
 server.listen(PORT, HOST, async () => {
   await connectDB();
   restoreAllSessions(io).catch(() => {});
+  startFollowUps(sendRaw);
   console.log(`Server running on http://${HOST}:${PORT}`);
   console.log('Use /api/whatsapp/connect/:userId then listen for io events: wa:qr, wa:status, wa:incoming');
 });

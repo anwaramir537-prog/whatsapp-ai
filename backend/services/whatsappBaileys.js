@@ -7,6 +7,8 @@ const { findMediaForMessage } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
 const { maybeWelcomeHook } = require('./welcomeHook');
 const { transcribeAudio, toRomanUrdu } = require('./transcribe');
+const { handleOrderFlow } = require('./orderFlow');
+const { alertSeller, needsHuman } = require('./sellerAlert');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -250,6 +252,36 @@ async function initBaileys(userId, io, opts = {}) {
         console.warn('Welcome hook failed:', e?.message || e);
       }
 
+      // Seller alert: upset customer / asking for a human.
+      if (needsHuman(text)) {
+        alertSeller({ userId: id, contactId: from, reason: 'Customer naraz hai ya insan se baat karna chahta hai.', customerText: text, sendRaw }).catch(() => {});
+      }
+
+      // Order booking: step-by-step product/name/address collection.
+      try {
+        const flow = await handleOrderFlow({ userId: id, contactId: from, text });
+        if (flow) {
+          const out = typeof flow === 'string' ? flow : flow.reply;
+          await sendTypingAndReply(id, from, out, presenceJid);
+          console.log('🛒 Order flow reply sent');
+          try {
+            const audio = await synthesizeTTSAudio(out);
+            await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
+          } catch {}
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: out, source: 'order' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: out, source: 'manual' });
+            await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
+          } catch {}
+          if (flow.order) {
+            alertSeller({ userId: id, contactId: from, reason: `Naya order! ${flow.order.product} — ${flow.order.customerName}, ${flow.order.address}`, customerText: text, sendRaw, force: true }).catch(() => {});
+          }
+          return;
+        }
+      } catch (e) {
+        console.warn('Order flow failed:', e?.message || e);
+      }
+
       // Product media: a customer asking for a product picture/video gets
       // the seller's uploaded media for that product, if one matches.
       try {
@@ -328,6 +360,10 @@ async function initBaileys(userId, io, opts = {}) {
       const outText = reply.text;
       await sendTypingAndReply(id, from, outText, presenceJid);
       console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
+      // Seller alert: bot had no answer for this customer.
+      if (/team.*(confirm|tafseel|rabta|bata)|maloomat nahi|information nahi/i.test(reply.text || '')) {
+        alertSeller({ userId: id, contactId: from, reason: 'Bot ko is sawal ka jawab nahi mila.', customerText: text, sendRaw }).catch(() => {});
+      }
       // Try to send TTS voice note (PTT)
       try {
         if (reply.text && reply.text.length > 0) {
@@ -426,4 +462,10 @@ async function restoreAllSessions(io) {
   }
 }
 
-module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing, restoreAllSessions };
+async function sendRaw(userId, jid, text) {
+  const sock = sessions.get(String(userId))?.sock;
+  if (!sock || !jid) return false;
+  try { await sock.sendMessage(jid, { text }); return true; } catch { return false; }
+}
+
+module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing, restoreAllSessions, sendRaw };
