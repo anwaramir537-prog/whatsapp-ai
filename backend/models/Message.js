@@ -6,7 +6,7 @@ const messageSchema = new mongoose.Schema(
     contactId: { type: String, index: true, required: true },
     role: { type: String, enum: ['user', 'assistant'], required: true },
     text: { type: String, required: true },
-    source: { type: String, enum: ['faq', 'ai', 'manual', null], default: null },
+    source: { type: String, enum: ['faq', 'ai', 'manual', 'media', 'link', 'hook', null], default: null },
   },
   { timestamps: true }
 );
