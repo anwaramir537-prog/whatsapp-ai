@@ -4,11 +4,34 @@ const FAQ = require('../models/FAQ');
 const _faqCache = new Map(); // userId -> { items, loadedAt }
 const DEFAULT_TTL_MS = 60_000; // 60s
 
+// Roman Urdu spelling variants customers actually type (kaya/kya, ha/hai,
+// karin/karein...). Normalizing them makes FAQ matching work on real chat
+// spelling instead of only textbook spelling.
+const SPELLING = {
+  kaya: 'kya', kia: 'kya', kiya: 'kya',
+  ha: 'hai', hain: 'hai', hay: 'hai', he: 'hai',
+  karin: 'karein', karain: 'karein', karo: 'karein', karna: 'karein',
+  chahya: 'chahiye', chaiye: 'chahiye', chahye: 'chahiye',
+  kaisa: 'kaise', kainsa: 'kaise', kansa: 'kaise', kaisay: 'kaise', kesa: 'kaise', kese: 'kaise',
+  bhejin: 'bhejein', bhaijain: 'bhejein', bhejo: 'bhejein',
+  batain: 'batayein', batao: 'batayein', batayin: 'batayein',
+  kitna: 'kitne', kitni: 'kitne',
+  vedio: 'video', vido: 'video', vidio: 'video',
+  qeemat: 'price', kimat: 'price', daam: 'price', rate: 'price',
+  paisay: 'paise', paisa: 'paise',
+  nahin: 'nahi', nai: 'nahi', nhi: 'nahi',
+  mujha: 'mujhe', muja: 'mujhe',
+  ap: 'aap', apko: 'aapko', apka: 'aapka', apki: 'aapki',
+};
+
 function normalize(text) {
   return String(text || '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => SPELLING[w] || w)
+    .join(' ')
     .trim();
 }
 
@@ -20,12 +43,12 @@ function jaccard(a, b) {
   return union === 0 ? 0 : inter / union;
 }
 
-async function getFAQsFromDB(userId, limit = 500) {
+async function getFAQsFromDB(userId, limit = 1000) {
   const items = await FAQ.find({ userId }).limit(limit).lean();
   return Array.isArray(items) ? items : [];
 }
 
-async function getFAQsCached(userId, { ttlMs = DEFAULT_TTL_MS, limit = 500 } = {}) {
+async function getFAQsCached(userId, { ttlMs = DEFAULT_TTL_MS, limit = 1000 } = {}) {
   const id = String(userId);
   const now = Date.now();
   const cached = _faqCache.get(id);
@@ -41,7 +64,7 @@ function invalidateFAQCache(userId) {
 
 async function bestFAQMatch(userId, query, { threshold = 0.42, limit = 1, useCache = true } = {}) {
   try {
-    const items = useCache ? await getFAQsCached(userId, { limit: 500 }) : await getFAQsFromDB(userId, 500);
+    const items = useCache ? await getFAQsCached(userId, { limit: 1000 }) : await getFAQsFromDB(userId, 500);
     let best = null;
     let score = 0;
     for (const it of items) {
