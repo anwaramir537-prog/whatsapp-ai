@@ -19,7 +19,9 @@ async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, s
   throw new Error('no provider available');
 }
 
-function buildProviderOrder(preferred) {
+function buildProviderOrder(preferredRaw) {
+  // 'Gemini' with a capital G (as typed in Render) must still match.
+  const preferred = String(preferredRaw || 'gemini').trim().toLowerCase();
   const have = {
     groq: !!process.env.GROQ_API_KEY,
     gemini: !!process.env.GEMINI_API_KEY,
