@@ -32,4 +32,31 @@ async function transcribeAudio(buffer, mimetype) {
   return text;
 }
 
-module.exports = { transcribeAudio };
+// Whisper returns Urdu speech in Urdu script, but business FAQs are usually
+// Roman Urdu — token matching then scores zero and the bot answers
+// generically. Convert the transcript to Roman Urdu so FAQ matching and
+// replies work. Best-effort: original text on any failure.
+async function toRomanUrdu(text) {
+  if (!/[\u0600-\u06FF]/.test(text)) return text;
+  const key = process.env.GROQ_API_KEY;
+  if (!key) return text;
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b',
+        messages: [
+          { role: 'system', content: 'Convert the Urdu-script text to Roman Urdu (Latin letters), exactly as a Pakistani would type it on WhatsApp. Keep English words like price, video, package as-is. Output ONLY the converted text, nothing else.' },
+          { role: 'user', content: text },
+        ],
+        temperature: 0,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    const out = String(j?.choices?.[0]?.message?.content || '').trim();
+    return out || text;
+  } catch { return text; }
+}
+
+module.exports = { transcribeAudio, toRomanUrdu };
