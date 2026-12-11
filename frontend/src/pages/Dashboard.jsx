@@ -67,8 +67,8 @@ export default function Dashboard() {
     return () => clearInterval(interval)
   }, [])
 
-  const card = (icon, label, value, hint, gradient) => (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition">
+  const card = (icon, label, value, hint, gradient, target) => (
+    <div onClick={target ? () => setTab(target) : undefined} className={`bg-white rounded-2xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition ${target ? 'cursor-pointer active:scale-[0.98]' : ''}`}>
       <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${gradient} text-white flex items-center justify-center text-lg mb-2`}>{icon}</div>
       <div className="text-3xl font-bold text-gray-900">{value}</div>
       <div className="text-sm font-medium text-gray-700">{label}</div>
@@ -82,7 +82,7 @@ export default function Dashboard() {
       onClick={() => setTab(t.id)}
       className={
         mobile
-          ? `flex flex-col items-center gap-0.5 px-2 py-2 text-[11px] font-medium ${tab === t.id ? 'text-emerald-600' : 'text-gray-500'}`
+          ? `flex flex-col items-center gap-0.5 px-1 py-2 text-[11px] font-medium border-t-2 ${tab === t.id ? 'text-emerald-600 border-emerald-600 bg-emerald-50' : 'text-gray-500 border-transparent'}`
           : `w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-left transition ${
               tab === t.id ? 'bg-emerald-600 text-white shadow' : 'text-gray-700 hover:bg-emerald-50'
             }`
@@ -96,13 +96,12 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-gradient-to-b from-emerald-50/60 to-white">
       <SEO title="Dashboard — Wrap AI" description="Manage FAQs, WhatsApp sessions, AI settings and analytics." />
-      <div className="max-w-7xl mx-auto flex gap-5 px-3 sm:px-5 py-4 pb-24 lg:pb-8">
+      <div className="max-w-7xl mx-auto flex gap-5 px-3 sm:px-5 py-4 pb-32 lg:pb-8">
         <aside className="hidden lg:flex flex-col w-60 shrink-0">
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 sticky top-4">
             <div className="font-bold text-lg text-emerald-700">WRAP AI</div>
             <div className="text-[11px] text-gray-400 mb-4">Powered by NOORVIA ENTERPRISE</div>
             <nav className="space-y-1">{TABS.map((t) => navBtn(t, false))}</nav>
-            <button onClick={logout} className="mt-4 w-full px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-sm">Logout</button>
           </div>
         </aside>
 
@@ -117,7 +116,7 @@ export default function Dashboard() {
                   WhatsApp {waStatus === 'connected' ? 'Connected' : waStatus}
                 </div>
               </div>
-              <button onClick={logout} className="lg:hidden px-3 py-2 bg-white/15 hover:bg-white/25 rounded-lg text-sm">Logout</button>
+              <button onClick={logout} className="px-3 py-2 bg-white/15 hover:bg-white/25 rounded-lg text-sm">Logout</button>
             </div>
           </div>
 
@@ -126,14 +125,14 @@ export default function Dashboard() {
           {tab === 'overview' && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-                {card('💬', 'Total Messages', analytics.total, 'customer + bot sab messages', 'from-emerald-500 to-teal-500')}
-                {card('❓', 'FAQ Jawab', analytics.faq, 'aap ki FAQ se diye gaye', 'from-teal-500 to-cyan-500')}
-                {card('🤖', 'AI Jawab', analytics.ai, 'AI ne khud banaye', 'from-indigo-500 to-violet-500')}
+                {card('💬', 'Total Messages', analytics.total, 'customer + bot sab messages', 'from-emerald-500 to-teal-500', 'chat')}
+                {card('❓', 'FAQ Jawab', analytics.faq, 'aap ki FAQ se diye gaye', 'from-teal-500 to-cyan-500', 'faq')}
+                {card('🤖', 'AI Jawab', analytics.ai, 'AI ne khud banaye', 'from-indigo-500 to-violet-500', 'chat')}
                 {card('🖐️', 'Manual', analytics.manual, 'order/alert system jawab', 'from-amber-500 to-orange-500')}
-                {card('🛒', 'Total Orders', counts.orders, 'bot se book hue order', 'from-emerald-600 to-green-500')}
-                {card('⏳', 'Pending Orders', counts.pending, 'naye order, confirm karein', 'from-rose-500 to-red-500')}
-                {card('📦', 'Active Products', counts.products, 'stock ke saath products', 'from-sky-500 to-blue-500')}
-                {card('📱', 'WhatsApp', waStatus === 'connected' ? 'ON' : 'OFF', 'connection status', 'from-green-500 to-emerald-600')}
+                {card('🛒', 'Total Orders', counts.orders, 'bot se book hue order', 'from-emerald-600 to-green-500', 'orders')}
+                {card('⏳', 'Pending Orders', counts.pending, 'naye order, confirm karein', 'from-rose-500 to-red-500', 'orders')}
+                {card('📦', 'Active Products', counts.products, 'stock ke saath products', 'from-sky-500 to-blue-500', 'products')}
+                {card('📱', 'WhatsApp', waStatus === 'connected' ? 'ON' : 'OFF', 'connection status', 'from-green-500 to-emerald-600', 'settings')}
               </div>
               <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
                 <div className="font-semibold mb-2">Quick Start</div>
