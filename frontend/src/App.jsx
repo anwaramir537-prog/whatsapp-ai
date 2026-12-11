@@ -15,18 +15,34 @@ function PrivateRoute({ children }) {
   return user ? children : <Navigate to="/login" />
 }
 
+function TopNav() {
+  const { user, logout } = useAuth()
+  return (
+    <nav className="flex items-center justify-between p-4 shadow bg-white">
+      <Link to="/" className="font-semibold">WhatsApp AI</Link>
+      <div className="space-x-4">
+        {user ? (
+          <>
+            <Link to="/dashboard">Dashboard</Link>
+            <button onClick={logout}>Logout</button>
+          </>
+        ) : (
+          <>
+            <Link to="/login">Login</Link>
+            <Link to="/signup">Signup</Link>
+          </>
+        )}
+      </div>
+    </nav>
+  )
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <SocketProvider>
         <div className="min-h-screen bg-gray-50 text-gray-900">
-          <nav className="flex items-center justify-between p-4 shadow bg-white">
-            <Link to="/" className="font-semibold">WhatsApp AI</Link>
-            <div className="space-x-4">
-              <Link to="/login">Login</Link>
-              <Link to="/signup">Signup</Link>
-            </div>
-          </nav>
+          <TopNav />
           <div className="p-4">
             <Routes>
               <Route path="/" element={<Marketing />} />
