@@ -49,7 +49,10 @@ export default function ProductsPanel() {
         <div key={p._id} className="border rounded p-3 text-sm flex items-center justify-between gap-2">
           <div>
             <div className="font-medium">{p.name}</div>
-            <div className="text-gray-600">Rs. {p.price} · Stock: {p.stock}</div>
+            <div className="text-gray-600">Rs. {p.price} · Stock: {p.stock}
+              {p.stock === 0 && <span className="ml-2 px-2 py-0.5 rounded bg-red-100 text-red-700 text-xs font-medium">Stock Khatam</span>}
+              {p.stock > 0 && p.stock <= 5 && <span className="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-xs font-medium">Low Stock</span>}
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <button onClick={() => setStock(p, Math.max(0, p.stock - 1))} className="px-2 py-1 border rounded">−</button>
