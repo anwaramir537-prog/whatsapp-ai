@@ -54,10 +54,11 @@ export default function Dashboard() {
     return () => clearInterval(interval)
   }, [])
 
-  const stat = (label, value, color) => (
+  const stat = (label, value, color, hint) => (
     <div className="bg-white rounded-2xl shadow-sm border p-4 text-center">
       <div className={`text-3xl font-bold ${color}`}>{value}</div>
       <div className="text-xs text-gray-500 mt-1">{label}</div>
+      {hint && <div className="text-[11px] text-gray-400 mt-0.5">{hint}</div>}
     </div>
   )
 
@@ -96,10 +97,10 @@ export default function Dashboard() {
       {tab === 'overview' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {stat('Total Messages', analytics.total, 'text-gray-900')}
-            {stat('FAQ Jawab', analytics.faq, 'text-emerald-600')}
-            {stat('AI Jawab', analytics.ai, 'text-indigo-600')}
-            {stat('Manual', analytics.manual, 'text-amber-600')}
+            {stat('Total Messages', analytics.total, 'text-gray-900', 'customer + bot sab messages')}
+            {stat('FAQ Jawab', analytics.faq, 'text-emerald-600', 'aap ki FAQ se diye gaye')}
+            {stat('AI Jawab', analytics.ai, 'text-indigo-600', 'AI ne khud banaye')}
+            {stat('Manual', analytics.manual, 'text-amber-600', 'order/alert system jawab')}
           </div>
           <div className="bg-white rounded-2xl shadow-sm border p-5">
             <div className="font-semibold mb-2">Quick Start</div>
