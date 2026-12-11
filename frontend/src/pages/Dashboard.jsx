@@ -5,6 +5,7 @@ import WhatsAppConnect from '../components/WhatsAppConnect'
 import ChatWindow from '../components/ChatWindow'
 import FAQUpload from '../components/FAQUpload'
 import SettingsPanel from '../components/SettingsPanel'
+import OrdersPanel from '../components/OrdersPanel'
 import AIChat from '../components/AIChat'
 import FAQManager from '../components/FAQManager'
 import ProductMedia from '../components/ProductMedia'
@@ -84,6 +85,9 @@ export default function Dashboard() {
           <a href="/link-whatsapp" className="text-sm text-indigo-600 underline">Open linking screen</a>
           <div className="pt-2">
             <SettingsPanel />
+          </div>
+          <div className="pt-2">
+            <OrdersPanel />
           </div>
         </div>
         <div className="p-4 border rounded bg-white">
