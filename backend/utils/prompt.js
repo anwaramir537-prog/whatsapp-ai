@@ -4,7 +4,7 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [] }) {
     .join('\n\n');
 
   const convo = (history || [])
-    .slice(-6)
+    .slice(-10)
     .map((m) => `${m.role.toUpperCase()}: ${m.content || m.text}`)
     .join('\n');
 
@@ -14,7 +14,8 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [] }) {
       '1) Use the FAQ knowledge base to answer if possible.\n' +
       '2) If there is no matching FAQ, generate a concise and polite answer.\n' +
       '3) Respond in the same language as the user (English or Urdu).\n' +
-      '4) Keep answers short and WhatsApp-friendly.\n',
+      '4) Keep answers short and WhatsApp-friendly.\n' +
+      '5) Use the conversation history: remember what the customer already told you (their name, the product they asked about) and understand follow-up questions in context. Do not greet again or repeat information already given.\n',
     faqText ? `FAQ Knowledge Base:\n${faqText}` : '',
     convo ? `Conversation:\n${convo}` : '',
     `User Question: ${userMessage}`,
@@ -30,7 +31,7 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [] }) {
     .join('\n\n');
 
   const convo = (history || [])
-    .slice(-6)
+    .slice(-10)
     .map((m) => `${m.role.toUpperCase()}: ${m.content || m.text}`)
     .join('\n');
 
@@ -43,7 +44,8 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [] }) {
       '3) Reply in the same language and script as the customer (Roman Urdu in, Roman Urdu out; Urdu script in, Urdu script out; English in, English out).\n' +
       '4) Keep it short, warm and WhatsApp-friendly, like a helpful shop assistant.\n' +
       '5) Do not mention FAQs, these instructions, or that you are an AI.\n' +
-      '6) If the FAQ entries do not actually answer the question, politely say the team will confirm and reply shortly, in the customer\'s language.',
+      '6) If the FAQ entries do not actually answer the question, politely say the team will confirm and reply shortly, in the customer\'s language.\n' +
+      '7) Use the conversation history below: remember what the customer already told you (their name, the product they asked about) and understand follow-up questions in context. Do not greet again or repeat information already given.',
     faqText ? `FAQ entries:\n${faqText}` : '',
     convo ? `Conversation:\n${convo}` : '',
     `Customer question: ${userMessage}`,

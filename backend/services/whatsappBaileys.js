@@ -286,7 +286,22 @@ async function initBaileys(userId, io, opts = {}) {
       emitUser(io, id, 'wa:typing', { userId: id, to: from, typing: true });
       try { await sock.presenceSubscribe(presenceJid); } catch {}
       try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
-      const reply = await smartReply({ userId: id, text, aiEnabled, threshold });
+      // Conversation memory: load this customer's recent messages so the
+      // bot remembers what was already said (name, product, follow-ups
+      // like "aur iski price?") instead of treating every message as new.
+      let history = [];
+      try {
+        const recent = await Message.find({ userId: id, contactId: from })
+          .sort({ createdAt: -1 })
+          .limit(11)
+          .lean();
+        history = recent
+          .reverse()
+          .slice(0, -1) // drop the current inbound message, just saved above
+          .filter((m) => m.text && !m.text.startsWith('['))
+          .map((m) => ({ role: m.role, text: String(m.text).slice(0, 500) }));
+      } catch {}
+      const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
       const outText = reply.text;
