@@ -1,11 +1,12 @@
 const path = require('path');
 const fs = require('fs');
 const pino = require('pino');
-const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage } = require('@whiskeysockets/baileys');
 const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
 const { maybeWelcomeHook } = require('./welcomeHook');
+const { transcribeAudio } = require('./transcribe');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -169,11 +170,31 @@ async function initBaileys(userId, io, opts = {}) {
       const presenceJid = (from && from.endsWith('@lid') && up.key.remoteJidAlt) ? up.key.remoteJidAlt : from;
       const isGroup = from?.endsWith('@g.us');
       if (isGroup) return;
-      const text = up.message?.conversation 
-        || up.message?.extendedTextMessage?.text 
-        || up.message?.imageMessage?.caption 
-        || up.message?.videoMessage?.caption 
+      let text = up.message?.conversation
+        || up.message?.extendedTextMessage?.text
+        || up.message?.imageMessage?.caption
+        || up.message?.videoMessage?.caption
         || '';
+      // Voice message: download + transcribe so the bot answers what the
+      // customer actually said, instead of staying silent.
+      if (!text && up.message?.audioMessage) {
+        try { await sock.readMessages([up.key]); } catch {}
+        try { await sock.sendPresenceUpdate('available', presenceJid); } catch {}
+        try {
+          const buf = await downloadMediaMessage(up, 'buffer', {}, {
+            logger: entry.logger,
+            reuploadRequest: sock.updateMediaMessage,
+          });
+          text = await transcribeAudio(buf, up.message.audioMessage.mimetype);
+          console.log('🎙️ Voice message transcribed');
+        } catch (e) {
+          console.warn('Voice transcription failed:', e?.message || e);
+          try {
+            await sock.sendMessage(from, { text: 'Assalamu Alaikum! Aap ka voice message mil gaya hai, lekin awaz saaf samajh nahi aayi. Meharbani karke apna sawal likh kar bhej dein, main foran jawab dun ga. Shukriya!' });
+          } catch {}
+          return;
+        }
+      }
       if (!text) return;
       // Let the customer see the message was read (blue ticks) and that we
       // are online, like a person opening the chat before replying. (The
