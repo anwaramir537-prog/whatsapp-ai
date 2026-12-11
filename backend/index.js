@@ -20,6 +20,8 @@ const { connectDB } = require('./db');
 const { restoreAllSessions, sendRaw } = require('./services/whatsappBaileys');
 const { listOrders, updateOrderStatus } = require('./controllers/ordersController');
 const { startFollowUps } = require('./services/followUp');
+const { listProducts, createProduct, updateProduct, deleteProduct } = require('./controllers/productsController');
+const { chatSummary } = require('./controllers/summaryController');
 
 const app = express();
 
@@ -78,6 +80,13 @@ app.get('/api/chat/analytics/:userId', authMiddleware, analytics);
 // Order routes
 app.get('/api/orders/:userId', authMiddleware, listOrders);
 app.put('/api/orders/:userId/:id', authMiddleware, updateOrderStatus);
+
+// Product / stock routes
+app.get('/api/products/:userId', authMiddleware, listProducts);
+app.post('/api/products/:userId', authMiddleware, createProduct);
+app.put('/api/products/:userId/:id', authMiddleware, updateProduct);
+app.delete('/api/products/:userId/:id', authMiddleware, deleteProduct);
+app.get('/api/chat/summary/:userId/:contactId', authMiddleware, chatSummary);
 
 // Settings routes
 app.get('/api/settings/:userId', authMiddleware, getSettings);

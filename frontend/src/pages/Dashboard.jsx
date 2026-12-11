@@ -6,6 +6,7 @@ import ChatWindow from '../components/ChatWindow'
 import FAQUpload from '../components/FAQUpload'
 import SettingsPanel from '../components/SettingsPanel'
 import OrdersPanel from '../components/OrdersPanel'
+import ProductsPanel from '../components/ProductsPanel'
 import AIChat from '../components/AIChat'
 import FAQManager from '../components/FAQManager'
 import ProductMedia from '../components/ProductMedia'
@@ -88,6 +89,9 @@ export default function Dashboard() {
           </div>
           <div className="pt-2">
             <OrdersPanel />
+          </div>
+          <div className="pt-2">
+            <ProductsPanel />
           </div>
         </div>
         <div className="p-4 border rounded bg-white">
