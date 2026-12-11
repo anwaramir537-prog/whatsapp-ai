@@ -1,6 +1,7 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import SEO from '../components/SEO'
+import { useAuth } from '../contexts/AuthContext'
 
 const GREEN = '#25D366'
 
@@ -134,6 +135,10 @@ const FAQS = [
 ]
 
 export default function Marketing() {
+  const { user } = useAuth()
+  // Already logged in? CTAs go straight to the dashboard instead of
+  // asking for login/signup details again.
+  const ctaTo = user ? '/dashboard' : '/signup'
   const title = 'Wrap AI — Your WhatsApp. Your Knowledge. Your AI Assistant.'
   const desc = 'Wrap AI turns your WhatsApp into a 24/7 AI assistant that answers customers from your own FAQs — with smart natural replies, voice notes and product photos. Built for online sellers in Pakistan and worldwide.'
 
@@ -172,8 +177,10 @@ export default function Marketing() {
             <a href="#faq" className="hover:text-green-600">FAQ</a>
           </nav>
           <div className="flex items-center gap-3">
-            <Link to="/login" className="text-sm font-medium">Login</Link>
-            <Link to="/signup" className="px-4 py-2 text-sm font-semibold rounded-full text-white shadow-sm" style={{ background: GREEN }}>Get Started</Link>
+            {user
+              ? <Link to="/dashboard" className="text-sm font-medium">Dashboard</Link>
+              : <Link to="/login" className="text-sm font-medium">Login</Link>}
+            <Link to={ctaTo} className="px-4 py-2 text-sm font-semibold rounded-full text-white shadow-sm" style={{ background: GREEN }}>{user ? 'Open Dashboard' : 'Get Started'}</Link>
           </div>
         </div>
       </header>
@@ -194,7 +201,7 @@ export default function Marketing() {
               natural alfaz mein, voice note aur product photo ke sath. Late reply ki wajah se ab koi order miss nahi hoga.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <Link to="/signup" className="px-6 py-3 rounded-full text-white font-semibold shadow-md hover:shadow-lg transition" style={{ background: GREEN }}>
+              <Link to={ctaTo} className="px-6 py-3 rounded-full text-white font-semibold shadow-md hover:shadow-lg transition" style={{ background: GREEN }}>
                 Start 7-Day Free Trial
               </Link>
               <a href="#how-it-works" className="px-6 py-3 rounded-full border font-semibold hover:bg-gray-50 transition">See how it works</a>
@@ -271,7 +278,7 @@ export default function Marketing() {
                   <li key={n} className="flex gap-2"><Icon d={ICONS.check} className="w-4 h-4 text-green-600 shrink-0 mt-0.5" /> {n}</li>
                 ))}
               </ul>
-              <Link to="/signup" className={`mt-6 text-center px-4 py-2.5 rounded-full font-semibold ${p.popular ? 'text-white shadow-md' : 'border hover:bg-gray-50'}`} style={p.popular ? { background: GREEN } : undefined}>
+              <Link to={ctaTo} className={`mt-6 text-center px-4 py-2.5 rounded-full font-semibold ${p.popular ? 'text-white shadow-md' : 'border hover:bg-gray-50'}`} style={p.popular ? { background: GREEN } : undefined}>
                 {p.cta}
               </Link>
             </div>
@@ -297,7 +304,7 @@ export default function Marketing() {
         <div className="rounded-3xl px-6 py-12 md:p-14 text-center text-white shadow-lg" style={{ background: 'linear-gradient(135deg,#128C7E,#25D366)' }}>
           <h2 className="text-3xl md:text-4xl font-bold tracking-tight">Late replies aap ke orders kha rahe hain</h2>
           <p className="mt-3 text-green-50 max-w-xl mx-auto">Aaj raat se hi Wrap AI ko jawab dene dein — aap sirf orders pack karein. Pehle 7 din bilkul free.</p>
-          <Link to="/signup" className="inline-block mt-7 px-7 py-3 rounded-full bg-white text-green-700 font-bold shadow hover:shadow-md transition">
+          <Link to={ctaTo} className="inline-block mt-7 px-7 py-3 rounded-full bg-white text-green-700 font-bold shadow hover:shadow-md transition">
             Start Free Trial
           </Link>
         </div>
