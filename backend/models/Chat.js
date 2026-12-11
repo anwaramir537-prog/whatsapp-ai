@@ -9,6 +9,7 @@ const chatSchema = new mongoose.Schema(
     orderState: { type: Object, default: null }, // order booking step-by-step state
     lastAlertAt: { type: Date, default: null },
     followUpSentAt: { type: Date, default: null },
+    humanHandoverUntil: { type: Date, default: null },
     counters: {
       total: { type: Number, default: 0 },
       faq: { type: Number, default: 0 },
