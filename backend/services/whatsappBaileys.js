@@ -9,6 +9,7 @@ const { maybeWelcomeHook } = require('./welcomeHook');
 const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { handleOrderFlow } = require('./orderFlow');
 const { alertSeller, needsHuman } = require('./sellerAlert');
+const { handleCustomerCare } = require('./customerCare');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -250,6 +251,30 @@ async function initBaileys(userId, io, opts = {}) {
         }
       } catch (e) {
         console.warn('Welcome hook failed:', e?.message || e);
+      }
+
+      // Human handover / order tracking / product search + live stock.
+      try {
+        const care = await handleCustomerCare({ userId: id, contactId: from, text });
+        if (care?.silent) return; // human is handling this chat
+        if (care?.reply) {
+          await sendTypingAndReply(id, from, care.reply, presenceJid);
+          try {
+            const audio = await synthesizeTTSAudio(care.reply);
+            await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
+          } catch {}
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: care.reply, source: 'care' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: care.reply, source: 'manual' });
+            await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
+          } catch {}
+          if (care.handover) {
+            alertSeller({ userId: id, contactId: from, reason: 'Customer insan se baat karna chahta hai. Bot 2 ghantay ke liye chup ho gaya hai, aap khud jawab dein.', customerText: text, sendRaw, force: true }).catch(() => {});
+          }
+          return;
+        }
+      } catch (e) {
+        console.warn('Customer care failed:', e?.message || e);
       }
 
       // Seller alert: upset customer / asking for a human.
