@@ -8,6 +8,8 @@ export default function SettingsPanel() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
   const [logLevel, setLogLevel] = useState('info')
+  const [alertNumber, setAlertNumber] = useState('')
+  const [followUpEnabled, setFollowUpEnabled] = useState(true)
 
   const load = async () => {
     try {
@@ -17,6 +19,8 @@ export default function SettingsPanel() {
       ])
       setAiEnabled(!!s.settings.aiEnabled)
       setFaqThreshold(Number(s.settings.faqThreshold || 0.42))
+      setAlertNumber(s.settings.alertNumber || '')
+      setFollowUpEnabled(s.settings.followUpEnabled !== false)
       setLogLevel(c.level || 'info')
       localStorage.setItem('logLevel', c.level || 'info')
     } catch {}
@@ -26,7 +30,7 @@ export default function SettingsPanel() {
     setSaving(true)
     setMsg('')
     try {
-      await api.put(`/settings/${user.id}`, { aiEnabled, faqThreshold })
+      await api.put(`/settings/${user.id}`, { aiEnabled, faqThreshold, alertNumber, followUpEnabled })
       await api.post(`/config/log-level`, { level: logLevel })
       localStorage.setItem('logLevel', logLevel)
       setMsg('Saved')
@@ -49,6 +53,15 @@ export default function SettingsPanel() {
         <div className="text-sm text-gray-700">FAQ Match Threshold: {faqThreshold.toFixed(2)}</div>
         <input type="range" min="0" max="1" step="0.01" value={faqThreshold} onChange={e=>setFaqThreshold(Number(e.target.value))} className="w-full" />
       </div>
+      <div>
+        <div className="text-sm text-gray-700">Seller Alert Number (apna WhatsApp number)</div>
+        <input value={alertNumber} onChange={e=>setAlertNumber(e.target.value)} placeholder="03xx-xxxxxxx" className="border rounded px-2 py-1 w-full" />
+        <div className="text-xs text-gray-500 mt-1">Naya order, naraz customer, ya bot ko jawab na mile to is number par alert aayega.</div>
+      </div>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={followUpEnabled} onChange={e=>setFollowUpEnabled(e.target.checked)} />
+        <span>Follow-up message (price poochne wale ko agle din ek polite message)</span>
+      </label>
       <div>
         <div className="text-sm text-gray-700">Log Level</div>
         <select value={logLevel} onChange={e=>setLogLevel(e.target.value)} className="border rounded px-2 py-1">
