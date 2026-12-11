@@ -10,7 +10,7 @@ const NEAR_MATCH_FLOOR = 0.15;
 
 async function rankFAQs(userId, text, limit = 3) {
   try {
-    const items = await getFAQsCached(userId, { limit: 500 });
+    const items = await getFAQsCached(userId, { limit: 1000 });
     return (items || [])
       .map((it) => ({ item: it, score: jaccard(text, it.question) }))
       .filter((r) => r.score > 0)
