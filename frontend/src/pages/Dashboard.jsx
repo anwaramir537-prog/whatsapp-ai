@@ -14,12 +14,22 @@ import BusinessLinks from '../components/BusinessLinks'
 import PlanBanner from '../components/PlanBanner'
 import SEO from '../components/SEO'
 
+const TABS = [
+  { id: 'overview', label: '🏠 Overview' },
+  { id: 'orders', label: '🛒 Orders' },
+  { id: 'products', label: '📦 Products' },
+  { id: 'faq', label: '❓ FAQ' },
+  { id: 'media', label: '🎬 Media & Links' },
+  { id: 'chat', label: '💬 Chat Test' },
+  { id: 'settings', label: '⚙️ Settings' },
+]
+
 export default function Dashboard() {
   const { api, user, logout } = useAuth()
   const nav = useNavigate()
   const [analytics, setAnalytics] = useState({ total: 0, faq: 0, ai: 0, manual: 0 })
+  const [tab, setTab] = useState('overview')
 
-  // Auto-redirect to linking page if not connected
   useEffect(() => {
     const check = async () => {
       try {
@@ -32,7 +42,6 @@ export default function Dashboard() {
     check()
   }, [])
 
-  // Load analytics
   useEffect(() => {
     const load = async () => {
       try {
@@ -45,62 +54,97 @@ export default function Dashboard() {
     return () => clearInterval(interval)
   }, [])
 
-  const appJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "WebApplication",
-    name: "Wrap AI Dashboard",
-    applicationCategory: "BusinessApplication",
-    operatingSystem: "Web",
-    url: typeof window !== 'undefined' ? window.location.origin + '/dashboard' : undefined,
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }
-  }
-  const breadcrumbJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Home", item: typeof window !== 'undefined' ? window.location.origin + '/' : undefined },
-      { "@type": "ListItem", position: 2, name: "Dashboard", item: typeof window !== 'undefined' ? window.location.origin + '/dashboard' : undefined }
-    ]
-  }
+  const stat = (label, value, color) => (
+    <div className="bg-white rounded-2xl shadow-sm border p-4 text-center">
+      <div className={`text-3xl font-bold ${color}`}>{value}</div>
+      <div className="text-xs text-gray-500 mt-1">{label}</div>
+    </div>
+  )
 
   return (
-    <div className="space-y-4">
-      <SEO title="Dashboard — Wrap AI" description="Manage FAQs, WhatsApp sessions, AI settings and analytics." jsonLd={[appJsonLd, breadcrumbJsonLd]} />
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="text-lg font-semibold">Welcome, {user?.name}</div>
-          <div className="text-sm text-gray-600">User ID: {user?.id}</div>
+    <div className="max-w-5xl mx-auto space-y-4 pb-10">
+      <SEO title="Dashboard — Wrap AI" description="Manage FAQs, WhatsApp sessions, AI settings and analytics." />
+
+      <div className="bg-gradient-to-r from-emerald-700 to-teal-600 rounded-2xl text-white p-5 shadow">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xl font-bold">Wrap AI Dashboard</div>
+            <div className="text-sm text-emerald-100">Welcome, {user?.name} · WhatsApp connected ✅</div>
+          </div>
+          <button onClick={logout} className="px-3 py-2 bg-white/15 hover:bg-white/25 rounded-lg text-sm">Logout</button>
         </div>
-        <button onClick={logout} className="px-3 py-2 border rounded">Logout</button>
       </div>
 
       <PlanBanner />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="space-y-2">
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`whitespace-nowrap px-4 py-2 rounded-full text-sm font-medium border transition ${
+              tab === t.id
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow'
+                : 'bg-white text-gray-700 border-gray-200 hover:border-emerald-400'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {stat('Total Messages', analytics.total, 'text-gray-900')}
+            {stat('FAQ Jawab', analytics.faq, 'text-emerald-600')}
+            {stat('AI Jawab', analytics.ai, 'text-indigo-600')}
+            {stat('Manual', analytics.manual, 'text-amber-600')}
+          </div>
+          <div className="bg-white rounded-2xl shadow-sm border p-5">
+            <div className="font-semibold mb-2">Quick Start</div>
+            <div className="text-sm text-gray-600 space-y-1">
+              <div>1. <b>FAQ</b> tab mein apne business ke sawal-jawab dal dein</div>
+              <div>2. <b>Products</b> tab mein product aur stock dal dein</div>
+              <div>3. <b>Settings</b> mein apna Seller Alert number dal dein</div>
+              <div>4. <b>Orders</b> tab mein customer ke order dekhein</div>
+            </div>
+          </div>
+          <WhatsAppConnect />
+        </div>
+      )}
+
+      {tab === 'orders' && <OrdersPanel />}
+      {tab === 'products' && <ProductsPanel />}
+
+      {tab === 'faq' && (
+        <div className="space-y-4">
           <FAQUpload />
           <FAQManager />
+        </div>
+      )}
+
+      {tab === 'media' && (
+        <div className="space-y-4">
           <ProductMedia />
           <BusinessLinks />
+        </div>
+      )}
+
+      {tab === 'chat' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <AIChat />
+          <ChatWindow />
+        </div>
+      )}
+
+      {tab === 'settings' && (
+        <div className="space-y-4">
+          <SettingsPanel />
           <WhatsAppConnect />
           <a href="/link-whatsapp" className="text-sm text-indigo-600 underline">Open linking screen</a>
-          <div className="pt-2">
-            <SettingsPanel />
-          </div>
-          <div className="pt-2">
-            <OrdersPanel />
-          </div>
-          <div className="pt-2">
-            <ProductsPanel />
-          </div>
         </div>
-        <div className="p-4 border rounded bg-white">
-          <div className="font-semibold">Analytics</div>
-          <div className="text-sm text-gray-700 mt-2">Total: {analytics.total} · FAQ: {analytics.faq} · AI: {analytics.ai} · Manual: {analytics.manual}</div>
-        </div>
-        <AIChat />
-        <ChatWindow />
-      </div>
+      )}
     </div>
   )
 }
