@@ -10,7 +10,12 @@ const ELEVENLABS_DEFAULT_VOICE = '21m00Tcm4TlvDq8ikWAM'; // premade voice "Rache
 const MAX_TTS_CHARS = 1000;
 
 function trimForSpeech(text) {
-  const t = String(text || '').trim();
+  // Emojis and markdown read aloud sound robotic/broken — remove them.
+  const t = String(text || '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
+    .replace(/[*_#>`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (t.length <= MAX_TTS_CHARS) return t;
   const cut = t.slice(0, MAX_TTS_CHARS);
   const lastSpace = cut.lastIndexOf(' ');
@@ -69,7 +74,7 @@ async function synthesizeWithElevenLabs(text) {
     body: JSON.stringify({
       text,
       model_id: model,
-      voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+      voice_settings: { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
     }),
   });
   if (!r.ok) {
