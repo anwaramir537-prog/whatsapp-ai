@@ -5,6 +5,8 @@ const settingsSchema = new mongoose.Schema(
     userId: { type: String, index: true, unique: true, required: true },
     aiEnabled: { type: Boolean, default: true },
     faqThreshold: { type: Number, default: 0.42 },
+    alertNumber: { type: String, default: '' }, // seller's own WhatsApp for alerts
+    followUpEnabled: { type: Boolean, default: true },
   },
   { timestamps: true }
 );
