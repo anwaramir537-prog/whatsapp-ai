@@ -6,6 +6,7 @@ import ChatWindow from '../components/ChatWindow'
 import FAQUpload from '../components/FAQUpload'
 import SettingsPanel from '../components/SettingsPanel'
 import OrdersPanel from '../components/OrdersPanel'
+import UdhaarPanel from '../components/UdhaarPanel'
 import ProductsPanel from '../components/ProductsPanel'
 import AIChat from '../components/AIChat'
 import FAQManager from '../components/FAQManager'
@@ -17,6 +18,7 @@ import SEO from '../components/SEO'
 const TABS = [
   { id: 'overview', label: 'Overview', icon: '🏠' },
   { id: 'orders', label: 'Orders', icon: '🛒' },
+  { id: 'udhaar', label: 'Udhaar', icon: '💸' },
   { id: 'products', label: 'Products', icon: '📦' },
   { id: 'faq', label: 'FAQ', icon: '❓' },
   { id: 'media', label: 'Media & Links', icon: '🎬' },
@@ -148,6 +150,7 @@ export default function Dashboard() {
           )}
 
           {tab === 'orders' && <OrdersPanel />}
+          {tab === 'udhaar' && <UdhaarPanel />}
           {tab === 'products' && <ProductsPanel />}
           {tab === 'faq' && (
             <div className="space-y-4">
@@ -178,7 +181,7 @@ export default function Dashboard() {
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t shadow-[0_-2px_12px_rgba(0,0,0,0.08)] z-40">
-        <div className="grid grid-cols-7">
+        <div className="grid grid-cols-8">
           {TABS.map((t) => navBtn(t, true))}
         </div>
       </nav>
