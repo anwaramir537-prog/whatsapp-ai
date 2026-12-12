@@ -10,6 +10,7 @@ const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { handleOrderFlow } = require('./orderFlow');
 const { alertSeller, needsHuman } = require('./sellerAlert');
 const { handleCustomerCare } = require('./customerCare');
+const { handleCallEvents } = require('./missedCall');
 const { useMongoAuthState, clearMongoAuth, listStoredUserIds } = require('./mongoAuthState');
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
@@ -150,6 +151,29 @@ async function initBaileys(userId, io, opts = {}) {
     } else if (connection) {
       console.info('ℹ️ Connection state update:', { userId: id, connection });
     }
+  });
+
+  // Missed WhatsApp call -> one auto message inviting the customer to
+  // write here instead (the bot cannot answer calls, only messages).
+  sock.ev.on('call', async (calls) => {
+    if (sessions.get(id) !== entry) return;
+    await handleCallEvents({
+      userId: id,
+      calls,
+      sendText: async (jid, text) => {
+        await sock.sendMessage(jid, { text });
+        try {
+          await connectDB();
+          await Message.create({ userId: id, contactId: jid, role: 'assistant', text, source: 'manual' });
+        } catch {}
+      },
+      isPlanActive: async () => {
+        try {
+          const owner = await User.findById(id).lean();
+          return !owner || planStatus(owner).active;
+        } catch { return true; }
+      },
+    });
   });
 
   sock.ev.on('messages.update', (updates) => {
