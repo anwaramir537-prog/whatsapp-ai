@@ -20,6 +20,8 @@ const { connectDB } = require('./db');
 const { restoreAllSessions, sendRaw } = require('./services/whatsappBaileys');
 const { listOrders, updateOrderStatus } = require('./controllers/ordersController');
 const { startFollowUps } = require('./services/followUp');
+const { listUdhaar, createUdhaar, updateUdhaar, deleteUdhaar, remindNow } = require('./controllers/udhaarController');
+const { startUdhaarReminders } = require('./services/udhaarReminders');
 const { listProducts, createProduct, updateProduct, deleteProduct } = require('./controllers/productsController');
 const { chatSummary } = require('./controllers/summaryController');
 
@@ -81,6 +83,13 @@ app.get('/api/chat/analytics/:userId', authMiddleware, analytics);
 app.get('/api/orders/:userId', authMiddleware, listOrders);
 app.put('/api/orders/:userId/:id', authMiddleware, updateOrderStatus);
 
+// Udhaar Wasooli routes
+app.get('/api/udhaar/:userId', authMiddleware, listUdhaar);
+app.post('/api/udhaar/:userId', authMiddleware, createUdhaar);
+app.put('/api/udhaar/:userId/:id', authMiddleware, updateUdhaar);
+app.delete('/api/udhaar/:userId/:id', authMiddleware, deleteUdhaar);
+app.post('/api/udhaar/:userId/:id/remind', authMiddleware, remindNow);
+
 // Product / stock routes
 app.get('/api/products/:userId', authMiddleware, listProducts);
 app.post('/api/products/:userId', authMiddleware, createProduct);
@@ -137,6 +146,7 @@ server.listen(PORT, HOST, async () => {
   await connectDB();
   restoreAllSessions(io).catch(() => {});
   startFollowUps(sendRaw);
+  startUdhaarReminders(sendRaw);
   console.log(`Server running on http://${HOST}:${PORT}`);
   console.log('Use /api/whatsapp/connect/:userId then listen for io events: wa:qr, wa:status, wa:incoming');
 });
