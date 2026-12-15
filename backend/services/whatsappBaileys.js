@@ -6,6 +6,7 @@ const { smartReply } = require('./smartReply');
 const { findMediaForMessage } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
 const { maybeWelcomeHook } = require('./welcomeHook');
+const { maybeSendWelcomeVoice } = require('./welcomeVoice');
 const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { handleOrderFlow } = require('./orderFlow');
 const { alertSeller, needsHuman } = require('./sellerAlert');
@@ -252,8 +253,10 @@ async function initBaileys(userId, io, opts = {}) {
       // Plan lock: an expired trial/plan stops auto-replies silently (the
       // seller can still read and reply manually). Admins and legacy
       // accounts without a stored expiry are never locked.
+      let isOwnerAccount = false;
       try {
         const owner = await User.findById(id).lean();
+        if (owner) isOwnerAccount = planStatus(owner).isAdmin;
         if (owner && !planStatus(owner).active) {
           console.log(`🔒 Plan expired for userId ${id} — auto-reply skipped`);
           return;
@@ -276,6 +279,20 @@ async function initBaileys(userId, io, opts = {}) {
       } catch (e) {
         console.warn('Welcome hook failed:', e?.message || e);
       }
+
+      // Welcome voice: a brand-new customer on the owner's own number gets
+      // Nasir's cloned-voice welcome note once, ever. Fire-and-forget so
+      // the normal smart reply below is never delayed or blocked by it.
+      maybeSendWelcomeVoice({ sock, userId: id, contactId: from, isOwnerAccount })
+        .then(async (sent) => {
+          if (sent) {
+            emitUser(io, id, 'wa:reply', { userId: id, to: from, text: '[Welcome voice note]', source: 'welcome-voice' });
+            try {
+              await Message.create({ userId: id, contactId: from, role: 'assistant', text: '[Welcome voice note]', source: 'welcome-voice' });
+            } catch {}
+          }
+        })
+        .catch(() => {});
 
       // Human handover / order tracking / product search + live stock.
       try {
