@@ -1,10 +1,19 @@
 const fetch = global.fetch || require('node-fetch');
 
 // Voice-note TTS for WhatsApp replies.
-// Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
-// otherwise OpenAI when OPENAI_API_KEY is set. TTS_PROVIDER can force either
-// ("elevenlabs" or "openai"). Throws when no provider is configured — the
-// caller treats voice notes as best-effort.
+// Provider chain (first success wins, every failure is logged and the next
+// provider is tried — a voice note must never silently die just because one
+// provider is out of credits):
+//   1. ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set
+//   2. Microsoft Edge neural voice (free, no key) — ur-PK-UzmaNeural,
+//      a Pakistani Urdu female voice; override with EDGE_TTS_VOICE
+//   3. OpenAI when OPENAI_API_KEY is set
+// TTS_PROVIDER ("elevenlabs" | "edge" | "openai") moves that provider to the
+// front of the chain; the rest still act as fallback. Throws only when every
+// provider fails — the caller treats voice notes as best-effort, so text
+// replies are never affected.
+
+const { webmOpusToOgg } = require('./webmOpusToOgg');
 
 const ELEVENLABS_DEFAULT_VOICE = '21m00Tcm4TlvDq8ikWAM'; // premade voice "Rachel" — override with ELEVENLABS_VOICE_ID
 const MAX_TTS_CHARS = 1000;
@@ -111,20 +120,74 @@ async function synthesizeWithOpenAI(text) {
   return Buffer.from(arrayBuf);
 }
 
+// Free fallback: Microsoft Edge "read aloud" neural voices need no API key.
+// Output is Opus in a WebM container, which we remux to Ogg/Opus in pure JS
+// (see webmOpusToOgg.js) so WhatsApp plays it as a proper voice note (PTT).
+async function synthesizeWithEdge(text) {
+  const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+  const voice = process.env.EDGE_TTS_VOICE || 'ur-PK-UzmaNeural';
+  const options = {};
+  // Some hosts route egress through an HTTP proxy; the WebSocket client does
+  // not pick that up by itself. On Render no proxy is set and this is skipped.
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  if (proxy) {
+    try {
+      const { HttpsProxyAgent } = require('https-proxy-agent');
+      options.agent = new HttpsProxyAgent(proxy);
+    } catch {}
+  }
+  const tts = new MsEdgeTTS(options);
+  await tts.setMetadata(voice, OUTPUT_FORMAT.WEBM_24KHZ_16BIT_MONO_OPUS);
+  const { audioStream } = tts.toStream(text);
+  const webm = await new Promise((resolve, reject) => {
+    const chunks = [];
+    const timer = setTimeout(() => reject(new Error('edge tts timed out')), 30000);
+    audioStream.on('data', (c) => chunks.push(c));
+    audioStream.on('end', () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    });
+    audioStream.on('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+  if (!webm.length) throw new Error('edge tts returned no audio');
+  const ogg = webmOpusToOgg(webm);
+  if (ogg.slice(0, 4).toString('ascii') !== 'OggS') throw new Error('edge tts remux failed');
+  return ogg;
+}
+
+// Ordered provider list for the given env. Exported for tests.
+function buildProviderOrder(env = process.env) {
+  const all = [
+    { name: 'elevenlabs', available: Boolean(env.ELEVENLABS_API_KEY), run: synthesizeWithElevenLabs },
+    { name: 'edge', available: true, run: synthesizeWithEdge },
+    { name: 'openai', available: Boolean(env.OPENAI_API_KEY), run: synthesizeWithOpenAI },
+  ];
+  const forced = String(env.TTS_PROVIDER || '').toLowerCase();
+  const ordered = all.filter((p) => p.available);
+  const idx = ordered.findIndex((p) => p.name === forced);
+  if (idx > 0) ordered.unshift(ordered.splice(idx, 1)[0]);
+  return ordered;
+}
+
 async function synthesizeTTSAudio(text, opts = {}) {
   const input = await toUrduScript(trimForSpeech(text));
   if (!input) throw new Error('nothing to speak');
-  const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
-  if (provider === 'openai') return synthesizeWithOpenAI(input);
-  if (provider === 'elevenlabs' || process.env.ELEVENLABS_API_KEY) {
+  const providers = opts.providers || buildProviderOrder();
+  const failures = [];
+  for (const provider of providers) {
     try {
-      return await synthesizeWithElevenLabs(input);
+      const audio = await provider.run(input);
+      console.log(`🔊 TTS provider: ${provider.name}`);
+      return audio;
     } catch (e) {
-      if (process.env.OPENAI_API_KEY) return synthesizeWithOpenAI(input);
-      throw e;
+      failures.push(`${provider.name}: ${e?.message || e}`);
+      console.warn(`TTS provider ${provider.name} failed: ${e?.message || e} — trying next provider`);
     }
   }
-  return synthesizeWithOpenAI(input);
+  throw new Error(`all TTS providers failed (${failures.join('; ')})`);
 }
 
-module.exports = { synthesizeTTSAudio };
+module.exports = { synthesizeTTSAudio, buildProviderOrder, trimForSpeech };
