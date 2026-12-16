@@ -340,7 +340,11 @@ async function initBaileys(userId, io, opts = {}) {
             await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
           } catch {}
           if (flow.order) {
-            alertSeller({ userId: id, contactId: from, reason: `Naya order! ${flow.order.product} — ${flow.order.customerName}, ${flow.order.address}`, customerText: text, sendRaw, force: true }).catch(() => {});
+            const o = flow.order;
+            alertSeller({ userId: id, contactId: from, reason: `Naya order ${o.orderNumber || ''}! ${o.product} x ${o.quantity || 1}${o.total ? ` — Rs. ${o.total}` : ''} — ${o.customerName}, ${o.phone || ''}, ${o.address}`, customerText: text, sendRaw, force: true }).catch(() => {});
+          }
+          if (flow.escalate) {
+            alertSeller({ userId: id, contactId: from, reason: flow.escalate, customerText: text, sendRaw, force: true }).catch(() => {});
           }
           return;
         }

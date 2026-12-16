@@ -52,7 +52,8 @@ async function handleCustomerCare({ userId, contactId, text }) {
     if (!order) {
       return { reply: 'Aap ka koi order hamaray paas record mein nahi mila. Agar aap order karna chahen to "order karna hai" likh dein.' };
     }
-    return { reply: `Aap ke order (${order.product}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
+    const num = order.orderNumber ? ` ${order.orderNumber}` : '';
+    return { reply: `Aap ke order${num} (${order.product}${order.quantity > 1 ? ` x ${order.quantity}` : ''}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
   }
 
   const products = await Product.find({ userId }).limit(500).lean();
