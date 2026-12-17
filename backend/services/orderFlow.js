@@ -7,7 +7,9 @@
 const Chat = require('../models/Chat');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
-const { transition, parseOrderIntent } = require('./orderAgent');
+const Settings = require('../models/Settings');
+const AgentEscalation = require('../models/AgentEscalation');
+const { transition, parseOrderIntent, needsEscalation } = require('./orderAgent');
 
 function isOrderIntent(text) {
   return parseOrderIntent(text).intent;
@@ -17,9 +19,29 @@ async function setState(userId, contactId, orderState) {
   await Chat.updateOne({ userId, contactId }, { $set: { orderState } }, { upsert: true });
 }
 
+async function recordEscalation(userId, contactId, reason) {
+  try { await AgentEscalation.create({ userId, contactId, reason: String(reason || '').slice(0, 500) }); } catch {}
+}
+
 async function handleOrderFlow({ userId, contactId, text }) {
   const chat = await Chat.findOne({ userId, contactId }).lean();
   const state = chat?.orderState || null;
+  const active = state && state.step && state.step !== 'done';
+
+  // Dashboard Agent tab ON/OFF (2026-12-17): OFF ho to order agent order
+  // nahi leta, customer ko seller se rabte ka polite jawab milta hai.
+  // FAQ/smart reply phir bhi chalta hai (order se alag message = null).
+  let agentEnabled = true;
+  try {
+    const s = await Settings.findOne({ userId }).select('agentEnabled').lean();
+    if (s && s.agentEnabled === false) agentEnabled = false;
+  } catch {}
+  if (!agentEnabled) {
+    if (active || isOrderIntent(text) || needsEscalation(text)) {
+      return 'Shukriya! Order ke liye hamari team khud aap se rabta karegi. Meharbani karke apna naam aur product likh dein, team jald jawab degi.';
+    }
+    return null;
+  }
 
   let products = [];
   try {
@@ -31,13 +53,36 @@ async function handleOrderFlow({ userId, contactId, text }) {
   const result = transition(state, text, { products });
   if (!result) return null;
 
-  await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
-
   if (result.action === 'save_order') {
-    const order = await Order.create({ userId, contactId, ...result.order });
+    const { parkedOrderId, ...orderData } = result.order;
+    let order;
+    if (parkedOrderId) {
+      // Parked pending_contact order hi mukammal karo, duplicate na banao.
+      order = await Order.findOneAndUpdate(
+        { _id: parkedOrderId, userId },
+        { $set: { ...orderData, status: 'new' } },
+        { new: true }
+      ).lean();
+      if (!order) order = await Order.create({ userId, contactId, ...orderData });
+    } else {
+      order = await Order.create({ userId, contactId, ...orderData });
+    }
+    await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
     return { reply: result.reply, order };
   }
+
+  if (result.action === 'park_order') {
+    // Number na mila: order pending_contact park, seller alert, loop khatam.
+    const parked = await Order.create({ userId, contactId, ...result.order });
+    await setState(userId, contactId, { ...result.state, parkedOrderId: String(parked._id), updatedAt: new Date() });
+    await recordEscalation(userId, contactId, result.escalateReason);
+    return { reply: result.reply, escalate: result.escalateReason };
+  }
+
+  await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
+
   if (result.action === 'escalate') {
+    await recordEscalation(userId, contactId, result.escalateReason);
     return { reply: result.reply, escalate: result.escalateReason };
   }
   return result.reply;

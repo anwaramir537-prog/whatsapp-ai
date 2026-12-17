@@ -22,6 +22,7 @@ const { createLink, listLinks, deleteLink } = require('./controllers/linksContro
 const { connectDB } = require('./db');
 const { restoreAllSessions, sendRaw } = require('./services/whatsappBaileys');
 const { listOrders, getOrder, updateOrderStatus } = require('./controllers/ordersController');
+const { getAgent } = require('./controllers/agentController');
 const { listPaymentProofs, confirmPaymentProof, rejectPaymentProof } = require('./controllers/paymentProofsController');
 const { startFollowUps } = require('./services/followUp');
 const { listUdhaar, createUdhaar, updateUdhaar, deleteUdhaar, remindNow } = require('./controllers/udhaarController');
@@ -83,6 +84,7 @@ app.get('/api/chat/history/:userId', authMiddleware, history);
 app.get('/api/chat/analytics/:userId', authMiddleware, analytics);
 
 // Order routes
+app.get('/api/agent/:userId', authMiddleware, getAgent);
 app.get('/api/orders/:userId', authMiddleware, listOrders);
 app.get('/api/orders/:userId/:id', authMiddleware, getOrder);
 app.put('/api/orders/:userId/:id', authMiddleware, updateOrderStatus);
