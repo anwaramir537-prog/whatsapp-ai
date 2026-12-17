@@ -1,6 +1,14 @@
 const { connectDB } = require('../db');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
+const Order = require('../models/Order');
+const {
+  windowStart,
+  summarizeMessageGroups,
+  summarizeOrderGroups,
+  shapeTopFaqQuestions,
+  legacyTotals,
+} = require('../utils/analytics');
 
 exports.history = async (req, res) => {
   try {
@@ -34,43 +42,88 @@ exports.history = async (req, res) => {
   }
 };
 
+// Honest analytics (2026-12-17): FULL real counts from Mongo aggregates
+// for the last 7 and 30 days — the old version sampled only the latest
+// 100 messages and presented that sample as the total. No invented
+// percentages: shares carry numerator + denominator, null when empty.
+async function analyticsWindow(userId, days, now) {
+  const since = windowStart(days, now);
+  const [messageRows, orderRows, customerRows, topFaqRows] = await Promise.all([
+    Message.aggregate([
+      { $match: { userId, createdAt: { $gte: since } } },
+      { $group: { _id: { role: '$role', source: '$source' }, count: { $sum: 1 } } },
+    ]),
+    Order.aggregate([
+      { $match: { userId, createdAt: { $gte: since } } },
+      {
+        $group: {
+          _id: '$status',
+          count: { $sum: 1 },
+          revenue: { $sum: { $cond: [{ $isNumber: '$total' }, '$total', 0] } },
+          withoutTotal: { $sum: { $cond: [{ $isNumber: '$total' }, 0, 1] } },
+        },
+      },
+    ]),
+    // Distinct customers who actually wrote in this window.
+    Message.aggregate([
+      { $match: { userId, role: 'user', createdAt: { $gte: since } } },
+      { $group: { _id: '$contactId' } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
+    // Only replies where the matched FAQ question was recorded (new
+    // tracking); empty until such replies exist — never guessed.
+    Message.aggregate([
+      { $match: { userId, role: 'assistant', createdAt: { $gte: since }, faqQuestion: { $exists: true, $nin: ['', null] } } },
+      { $group: { _id: '$faqQuestion', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 5 },
+    ]),
+  ]);
+  return {
+    days,
+    since: since.toISOString(),
+    messages: summarizeMessageGroups(messageRows),
+    orders: summarizeOrderGroups(orderRows),
+    uniqueCustomers: customerRows[0]?.count || 0,
+    topFaqQuestions: shapeTopFaqQuestions(topFaqRows, 5),
+  };
+}
+
 exports.analytics = async (req, res) => {
   try {
     await connectDB();
     const userId = String(req.params.userId);
     if (req.user?.id !== userId) return res.status(403).json({ error: 'forbidden' });
 
-    const days = Math.min(Math.max(parseInt(req.query.days || '7', 10), 1), 30);
-    const limit = Math.min(Math.max(parseInt(req.query.limit || '100', 10), 10), 1000);
-
-    const since = new Date(Date.now() - days * 86400000);
-
-    // Limit counting to recent assistant messages sample for speed
-    const recent = await Message.find({ userId, createdAt: { $gte: since } })
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .select({ role: 1, source: 1, createdAt: 1 })
-      .lean();
-
-    const totals = { total: 0, faq: 0, ai: 0, manual: 0 };
-    for (const m of recent) {
-      totals.total++;
-      if (m.role === 'assistant') {
-        if (m.source === 'faq') totals.faq++;
-        else if (m.source === 'ai') totals.ai++;
-        else if (m.source === 'manual') totals.manual++;
-      }
-    }
+    // Two honest windows only; anything else falls back to 7.
+    const days = String(req.query.days || '7') === '30' ? 30 : 7;
+    const now = new Date();
+    const [w7, w30] = await Promise.all([
+      analyticsWindow(userId, 7, now),
+      analyticsWindow(userId, 30, now),
+    ]);
+    const windows = { 7: w7, 30: w30 };
 
     const series = await Message.aggregate([
-      { $match: { userId, createdAt: { $gte: since } } },
+      { $match: { userId, createdAt: { $gte: windowStart(days, now) } } },
       { $group: { _id: { day: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, role: '$role', source: '$source' }, count: { $sum: 1 } } },
       { $project: { day: '$_id.day', role: '$_id.role', source: '$_id.source', count: 1, _id: 0 } },
       { $sort: { day: 1 } },
-      { $limit: 1000 }
     ]);
 
-    res.json({ totals, series, window: { days, limit } });
+    res.json({
+      // Back-compat for the overview cards (real full counts now).
+      totals: legacyTotals(windows[days].messages),
+      series,
+      window: { days },
+      windows,
+      notes: {
+        counting: 'full database counts, no sampling',
+        fallback: 'fallback/order/care counted separately only from this update; older replies remain in legacy manual',
+        topFaqQuestions: 'only replies with a recorded matched FAQ question (tracking starts with this update)',
+        revenue: 'sum of total for orders currently in confirmed status only, by order creation date in window',
+      },
+    });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'analytics failed' });
   }

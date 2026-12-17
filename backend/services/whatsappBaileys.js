@@ -9,6 +9,7 @@ const { maybeWelcomeHook } = require('./welcomeHook');
 const { maybeSendWelcomeVoice } = require('./welcomeVoice');
 const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { handleOrderFlow } = require('./orderFlow');
+const { checkPaymentContext, recordPaymentProof } = require('./paymentProofFlow');
 const { alertSeller, needsHuman } = require('./sellerAlert');
 const { handleCustomerCare } = require('./customerCare');
 const { handleCallEvents } = require('./missedCall');
@@ -203,6 +204,11 @@ async function initBaileys(userId, io, opts = {}) {
         || up.message?.imageMessage?.caption
         || up.message?.videoMessage?.caption
         || '';
+      // Payment Screenshot Check: image bina caption ke bhi aage jati hai
+      // (customer aksar sirf screenshot bhej deta hai). Faisla neeche
+      // context dekh kar hota hai; proof na ho aur caption bhi na ho to
+      // purani tarah khamoshi rehti hai.
+      const imageMsg = up.message?.imageMessage || null;
       // Voice message: download + transcribe so the bot answers what the
       // customer actually said, instead of staying silent.
       if (!text && up.message?.audioMessage) {
@@ -223,7 +229,7 @@ async function initBaileys(userId, io, opts = {}) {
           return;
         }
       }
-      if (!text) return;
+      if (!text && !imageMsg) return;
       // Let the customer see the message was read (blue ticks) and that we
       // are online, like a person opening the chat before replying. (The
       // account's own WhatsApp privacy settings can still hide these.)
@@ -232,10 +238,11 @@ async function initBaileys(userId, io, opts = {}) {
       console.log(`📩 Incoming message from userId ${id}`);
       emitUser(io, id, 'wa:incoming', { userId: id, from, text });
 
-      // Persist inbound
+      // Persist inbound (bina caption wali image '[Image]' note hoti hai;
+      // history filter '[' wale texts pehle hi chhor deta hai)
       try {
         await connectDB();
-        await Message.create({ userId: id, contactId: from, role: 'user', text, source: null });
+        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null });
         await Chat.updateOne(
           { userId: id, contactId: from },
           { $setOnInsert: { counters: { total: 0, faq: 0, ai: 0, manual: 0 } }, $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
@@ -262,6 +269,55 @@ async function initBaileys(userId, io, opts = {}) {
           return;
         }
       } catch {}
+
+      // Payment Screenshot Check: image payment proof lagti hai (caption/
+      // context mein payment ka zikr, ya order flow ke doran/baad) to bot
+      // shukriya keh kar note kar leta hai aur seller ko alert karta hai.
+      // Payment bot KABHI confirm nahi karta — seller dashboard se karta
+      // hai. Proof na ho to caption wala purana flow chalta hai; bina
+      // caption wali aam image par khamoshi rehti hai (purana behavior).
+      if (imageMsg) {
+        let handled = false;
+        try {
+          const ctx = await checkPaymentContext({ userId: id, contactId: from, caption: text });
+          if (ctx.intent) {
+            let imageBuffer = null;
+            try {
+              imageBuffer = await downloadMediaMessage(up, 'buffer', {}, {
+                logger: entry.logger,
+                reuploadRequest: sock.updateMediaMessage,
+              });
+            } catch (e) {
+              console.warn('Payment screenshot download failed:', e?.message || e);
+            }
+            const result = await recordPaymentProof({
+              userId: id,
+              contactId: from,
+              caption: text,
+              imageBuffer,
+              mimetype: imageMsg.mimetype || 'image/jpeg',
+              order: ctx.order,
+              sendRaw,
+            });
+            await sendTypingAndReply(id, from, result.reply, presenceJid);
+            console.log('🧾 Payment screenshot noted (seller confirm karega)');
+            try {
+              const audio = await synthesizeTTSAudio(result.reply);
+              await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
+            } catch {}
+            emitUser(io, id, 'wa:reply', { userId: id, to: from, text: result.reply, source: 'payment-proof' });
+            try {
+              await Message.create({ userId: id, contactId: from, role: 'assistant', text: result.reply, source: 'manual' });
+              await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
+            } catch {}
+            handled = true;
+          }
+        } catch (e) {
+          console.warn('Payment screenshot check failed:', e?.message || e);
+        }
+        if (handled) return;
+        if (!text) return; // aam image, caption nahi — purani khamoshi
+      }
 
       // Welcome hook: on the customer's first message of the day (PKT),
       // send a short AI-written hook from the business's own knowledge
@@ -306,7 +362,7 @@ async function initBaileys(userId, io, opts = {}) {
           } catch {}
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: care.reply, source: 'care' });
           try {
-            await Message.create({ userId: id, contactId: from, role: 'assistant', text: care.reply, source: 'manual' });
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: care.reply, source: 'care' });
             await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
           } catch {}
           if (care.handover) {
@@ -336,7 +392,7 @@ async function initBaileys(userId, io, opts = {}) {
           } catch {}
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: out, source: 'order' });
           try {
-            await Message.create({ userId: id, contactId: from, role: 'assistant', text: out, source: 'manual' });
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: out, source: 'order' });
             await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
           } catch {}
           if (flow.order) {
@@ -448,11 +504,17 @@ async function initBaileys(userId, io, opts = {}) {
 
       // Persist outbound
       try {
-        await Message.create({ userId: id, contactId: from, role: 'assistant', text: reply.text, source: reply.source || null });
+        await Message.create({
+          userId: id, contactId: from, role: 'assistant', text: reply.text,
+          source: reply.source || null,
+          score: typeof reply.score === 'number' ? reply.score : null,
+          faqId: reply.faqId || null,
+          faqQuestion: reply.faqQuestion || '',
+        });
         const inc = { 'counters.total': 1 };
         if (reply.source === 'faq') inc['counters.faq'] = 1;
         else if (reply.source === 'ai') inc['counters.ai'] = 1;
-        else if (reply.source === 'manual') inc['counters.manual'] = 1;
+        else if (reply.source === 'manual' || reply.source === 'fallback') inc['counters.manual'] = 1;
         await Chat.updateOne(
           { userId: id, contactId: from },
           { $set: { lastMessageAt: new Date() }, $inc: inc },

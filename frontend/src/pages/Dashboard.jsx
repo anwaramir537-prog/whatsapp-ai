@@ -6,6 +6,8 @@ import ChatWindow from '../components/ChatWindow'
 import FAQUpload from '../components/FAQUpload'
 import SettingsPanel from '../components/SettingsPanel'
 import OrdersPanel from '../components/OrdersPanel'
+import PaymentProofsPanel from '../components/PaymentProofsPanel'
+import AnalyticsPanel from '../components/AnalyticsPanel'
 import UdhaarPanel from '../components/UdhaarPanel'
 import ProductsPanel from '../components/ProductsPanel'
 import AIChat from '../components/AIChat'
@@ -17,6 +19,7 @@ import SEO from '../components/SEO'
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: '🏠' },
+  { id: 'analytics', label: 'Analytics', icon: '📊' },
   { id: 'orders', label: 'Orders', icon: '🛒' },
   { id: 'udhaar', label: 'Udhaar', icon: '💸' },
   { id: 'products', label: 'Products', icon: '📦' },
@@ -30,7 +33,7 @@ export default function Dashboard() {
   const { api, user, logout } = useAuth()
   const nav = useNavigate()
   const [analytics, setAnalytics] = useState({ total: 0, faq: 0, ai: 0, manual: 0 })
-  const [counts, setCounts] = useState({ orders: 0, pending: 0, products: 0 })
+  const [counts, setCounts] = useState({ orders: 0, pending: 0, products: 0, paymentPending: 0 })
   const [waStatus, setWaStatus] = useState('checking')
   const [tab, setTab] = useState('overview')
 
@@ -58,6 +61,10 @@ export default function Dashboard() {
         const { data } = await api.get(`/orders/${user.id}`)
         const orders = data?.orders || []
         setCounts((c) => ({ ...c, orders: orders.length, pending: orders.filter((o) => o.status === 'new').length }))
+      } catch {}
+      try {
+        const { data } = await api.get(`/payment-proofs/${user.id}`, { params: { status: 'pending' } })
+        setCounts((c) => ({ ...c, paymentPending: (data?.proofs || []).length }))
       } catch {}
       try {
         const { data } = await api.get(`/products/${user.id}`)
@@ -127,13 +134,14 @@ export default function Dashboard() {
           {tab === 'overview' && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-                {card('💬', 'Total Messages', analytics.total, 'customer + bot sab messages', 'from-emerald-500 to-teal-500', 'chat')}
-                {card('❓', 'FAQ Jawab', analytics.faq, 'aap ki FAQ se diye gaye', 'from-teal-500 to-cyan-500', 'faq')}
-                {card('🤖', 'AI Jawab', analytics.ai, 'AI ne khud banaye', 'from-indigo-500 to-violet-500', 'chat')}
-                {card('🖐️', 'Manual', analytics.manual, 'order/alert system jawab', 'from-amber-500 to-orange-500')}
+                {card('💬', 'Total Messages', analytics.total, 'pichhle 7 din · customer + bot', 'from-emerald-500 to-teal-500', 'chat')}
+                {card('❓', 'FAQ Jawab', analytics.faq, 'pichhle 7 din · aap ki FAQ se', 'from-teal-500 to-cyan-500', 'faq')}
+                {card('🤖', 'AI Jawab', analytics.ai, 'pichhle 7 din · AI ne khud banaye', 'from-indigo-500 to-violet-500', 'chat')}
+                {card('🖐️', 'System Jawab', analytics.manual, 'pichhle 7 din · order/fallback/system', 'from-amber-500 to-orange-500', 'analytics')}
                 {card('🛒', 'Total Orders', counts.orders, 'bot se book hue order', 'from-emerald-600 to-green-500', 'orders')}
                 {card('⏳', 'Pending Orders', counts.pending, 'naye order, confirm karein', 'from-rose-500 to-red-500', 'orders')}
                 {card('📦', 'Active Products', counts.products, 'stock ke saath products', 'from-sky-500 to-blue-500', 'products')}
+                {card('🧾', 'Payment Screenshots', counts.paymentPending, 'pending — confirm/reject karein', 'from-amber-500 to-yellow-500', 'orders')}
                 {card('📱', 'WhatsApp', waStatus === 'connected' ? 'ON' : 'OFF', 'connection status', 'from-green-500 to-emerald-600', 'settings')}
               </div>
               <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
@@ -149,7 +157,13 @@ export default function Dashboard() {
             </div>
           )}
 
-          {tab === 'orders' && <OrdersPanel />}
+          {tab === 'analytics' && <AnalyticsPanel />}
+          {tab === 'orders' && (
+            <div className="space-y-4">
+              <PaymentProofsPanel />
+              <OrdersPanel />
+            </div>
+          )}
           {tab === 'udhaar' && <UdhaarPanel />}
           {tab === 'products' && <ProductsPanel />}
           {tab === 'faq' && (
@@ -181,7 +195,7 @@ export default function Dashboard() {
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t shadow-[0_-2px_12px_rgba(0,0,0,0.08)] z-40">
-        <div className="grid grid-cols-8">
+        <div className="grid grid-cols-9">
           {TABS.map((t) => navBtn(t, true))}
         </div>
       </nav>

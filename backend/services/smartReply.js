@@ -54,6 +54,8 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
           source: confident ? 'faq' : 'ai',
           text: composed.text,
           score: best.score,
+          faqId: best.item?._id ? String(best.item._id) : null,
+          faqQuestion: best.item?.question || '',
           provider: composed.provider,
         };
       } catch (e) {
@@ -62,14 +64,14 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     }
     // Fallback: a confident match can safely use the stored answer as-is.
     if (confident && best.item?.answer) {
-      return { source: 'faq', text: best.item.answer, score: best.score };
+      return { source: 'faq', text: best.item.answer, score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
     }
     // Near match without AI: fall through to the generic AI/manual flow.
   }
 
   // 2) AI fallback with the full FAQ knowledge base (existing behaviour)
   if (!aiEnabled) {
-    return { source: 'manual', text: fallbackReply(text, history, identity) };
+    return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
   const faqItems = await getFAQs(userId, 40);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity });
@@ -77,11 +79,15 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
-    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text, history, identity), provider };
+    const clean = (txt || '').trim();
+    // Empty AI text means the canned fallback is what the customer gets —
+    // label it 'fallback', not 'ai', so analytics counts stay honest.
+    if (!clean) return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
+    return { source: 'ai', text: clean, provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
     // Graceful fallback if AI fails or key missing
-    return { source: 'manual', text: fallbackReply(text, history, identity) };
+    return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
 }
 
