@@ -6,6 +6,21 @@ const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const Order = require('../models/Order');
 const Settings = require('../models/Settings');
+const User = require('../models/User');
+const { shouldSendScheduled } = require('../utils/plan');
+
+// Plan gate with a per-run cache: expired trial/plan = no follow-up.
+async function ownerPlanActive(userId, cache) {
+  const key = String(userId);
+  if (cache.has(key)) return cache.get(key);
+  let active = false;
+  try {
+    const owner = await User.findById(userId).lean();
+    active = shouldSendScheduled(owner);
+  } catch { active = false; }
+  cache.set(key, active);
+  return active;
+}
 
 const INTEREST = /\b(price|qeemat|kitne|kitna|rate|daam|order|product|size|color|colour|available|stock)\b/i;
 const STOP = /\b(stop|band karein|message na karein|nahi chahiye)\b/i;
@@ -18,7 +33,9 @@ async function runFollowUps(sendRaw) {
       lastMessageAt: { $gte: since, $lte: until },
       followUpSentAt: null,
     }).limit(50).lean();
+    const planCache = new Map();
     for (const chat of chats) {
+      if (!(await ownerPlanActive(chat.userId, planCache))) continue;
       const s = await Settings.findOne({ userId: chat.userId }).lean();
       if (s && s.followUpEnabled === false) continue;
       const ordered = await Order.findOne({ userId: chat.userId, contactId: chat.contactId }).lean();

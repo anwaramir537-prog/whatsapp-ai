@@ -3,6 +3,21 @@
 // Paid ho jaye to ruk jata hai. Seller alert 5th reminder ke baad.
 const Udhaar = require('../models/Udhaar');
 const { alertSeller } = require('./sellerAlert');
+const User = require('../models/User');
+const { shouldSendScheduled } = require('../utils/plan');
+
+// Plan gate with a per-run cache: expired trial/plan = no reminder.
+async function ownerPlanActive(userId, cache) {
+  const key = String(userId);
+  if (cache.has(key)) return cache.get(key);
+  let active = false;
+  try {
+    const owner = await User.findById(userId).lean();
+    active = shouldSendScheduled(owner);
+  } catch { active = false; }
+  cache.set(key, active);
+  return active;
+}
 
 const MAX_REMINDERS = 5;
 const GAP_MS = 3 * 24 * 60 * 60 * 1000;
@@ -27,7 +42,9 @@ async function runUdhaarReminders(sendRaw) {
       dueDate: { $lte: now },
       remindersSent: { $lt: MAX_REMINDERS },
     }).limit(50);
+    const planCache = new Map();
     for (const entry of due) {
+      if (!(await ownerPlanActive(entry.userId, planCache))) continue;
       if (entry.lastReminderAt && now - entry.lastReminderAt < GAP_MS) continue;
       const jid = `${String(entry.phone).replace(/\D/g, '')}@s.whatsapp.net`;
       const ok = await sendRaw(entry.userId, jid, reminderText(entry));

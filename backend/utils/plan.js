@@ -40,4 +40,12 @@ function planStatus(user) {
   };
 }
 
-module.exports = { planStatus, isAdminEmail, TRIAL_DAYS, PLAN_DAYS, DAY };
+// Scheduled automatic messages (follow-ups, Udhaar reminders) must stop
+// when the trial/plan expires — same lock as auto-replies
+// (security/subscription fix, 2026-12-17). Admins and legacy accounts
+// are handled inside planStatus; a missing owner never sends.
+function shouldSendScheduled(owner) {
+  return planStatus(owner).active;
+}
+
+module.exports = { planStatus, isAdminEmail, shouldSendScheduled, TRIAL_DAYS, PLAN_DAYS, DAY };

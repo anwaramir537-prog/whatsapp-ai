@@ -3,10 +3,11 @@ const bcrypt = require('bcryptjs');
 const { connectDB } = require('../db');
 const User = require('../models/User');
 const { planStatus, isAdminEmail, TRIAL_DAYS, DAY } = require('../utils/plan');
+const { getJwtSecret } = require('../utils/jwtSecret');
 
 function sign(user) {
   const payload = { id: user._id.toString(), email: user.email };
-  return jwt.sign(payload, process.env.JWT_SECRET || 'change_me', { expiresIn: '7d' });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
 }
 
 function publicUser(user) {

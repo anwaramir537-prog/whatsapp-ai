@@ -1,4 +1,7 @@
 require('dotenv').config();
+// Fail fast: no JWT_SECRET (or too short) = server refuses to start.
+// There is deliberately no fallback secret (security fix, 2026-12-17).
+require('./utils/jwtSecret').getJwtSecret();
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
@@ -47,19 +50,18 @@ app.get('/api/auth/me', authMiddleware, me);
 app.get('/api/admin/users', authMiddleware, listUsers);
 app.post('/api/admin/activate', authMiddleware, activateUser);
 
-// Protected routes
-// Note: connect endpoint is intentionally UNPROTECTED unless your UI always passes a token
-
-// WhatsApp routes (Baileys)
-app.post('/api/whatsapp/connect/:userId', connectWhatsApp);
-app.post('/api/whatsapp/pairing/:userId', requestPairing);
+// WhatsApp routes (Baileys) — all authenticated + ownership-checked in
+// the controller (security fix, 2026-12-17: connect/pairing were open,
+// and pairing clears the existing WhatsApp session).
+app.post('/api/whatsapp/connect/:userId', authMiddleware, connectWhatsApp);
+app.post('/api/whatsapp/pairing/:userId', authMiddleware, requestPairing);
 app.get('/api/whatsapp/status/:userId', authMiddleware, getStatus);
 app.post('/api/whatsapp/reset/:userId', authMiddleware, resetWhatsApp);
 app.post('/api/whatsapp/send/:userId', authMiddleware, sendMessage);
 
 // FAQ routes
 app.post('/api/faq/upload/:userId', authMiddleware, uploadMiddleware, uploadFAQ);
-app.post('/api/faq/import/csv/:userId', authMiddleware, importFAQCSV);
+app.post('/api/faq/import/csv/:userId', authMiddleware, uploadMiddleware, importFAQCSV);
 app.get('/api/faq/:userId', authMiddleware, listFAQ);
 app.post('/api/faq/:userId', authMiddleware, createFAQ);
 app.put('/api/faq/:userId/:id', authMiddleware, updateFAQ);
