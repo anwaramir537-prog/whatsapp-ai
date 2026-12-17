@@ -64,7 +64,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
 
   // 2) AI fallback with the full FAQ knowledge base (existing behaviour)
   if (!aiEnabled) {
-    return { source: 'manual', text: fallbackReply(text) };
+    return { source: 'manual', text: fallbackReply(text, history) };
   }
   const faqItems = await getFAQs(userId, 40);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history });
@@ -72,11 +72,11 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
-    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text), provider };
+    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text, history), provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
     // Graceful fallback if AI fails or key missing
-    return { source: 'manual', text: fallbackReply(text) };
+    return { source: 'manual', text: fallbackReply(text, history) };
   }
 }
 
