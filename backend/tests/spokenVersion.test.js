@@ -6,6 +6,8 @@ const {
   spokenAmountsMatch,
   buildSpokenMessages,
   isUsableSpoken,
+  sanitizeForSpeech,
+  containsPhoneLike,
 } = require('../utils/spokenVersion');
 
 test('extractAmounts: prices and days, phone/order/url excluded', () => {
@@ -62,7 +64,7 @@ test('buildSpokenMessages: hard rules in prompt', () => {
   assert.match(msgs[0].content, /never change or invent any price/);
   assert.match(msgs[0].content, /نو سو ننانوے روپے/);
   assert.match(msgs[0].content, /Never read a website link or phone number/);
-  assert.match(msgs[0].content, /maximum 60 words/);
+  assert.match(msgs[0].content, /maximum 40 words/);
   assert.strictEqual(msgs[1].content, 'Rs. 999, link https://example.com');
 });
 
@@ -73,4 +75,37 @@ test('isUsableSpoken: link, empty, non-Urdu and changed amount rejected', () => 
   assert.strictEqual(isUsableSpoken(orig, ''), false);
   assert.strictEqual(isUsableSpoken(orig, 'Price is nine hundred ninety nine rupees.'), false);
   assert.strictEqual(isUsableSpoken(orig, 'قیمت پانچ سو روپے ہے۔'), false);
+});
+
+
+test('sanitizeForSpeech: phone variants stripped, amounts preserved (Nasir 2026-12-17)', () => {
+  for (const num of ['03115276781', '0311-5276781', '+92 311 5276781', '0311 5276781', '+923115276781']) {
+    const out = sanitizeForSpeech(`Demo ke liye ${num} par message karein, price Rs. 999 hai`);
+    assert.ok(!out.includes('5276781'), num + ' -> ' + out);
+    assert.match(out, /نمبر پیغام میں بھیج دیا ہے/);
+    assert.match(out, /999/);
+    assert.strictEqual(containsPhoneLike(out), false);
+  }
+});
+
+test('sanitizeForSpeech: URL, wa.me and order number stripped', () => {
+  const out = sanitizeForSpeech('Order WA-123456 confirm hai, website https://whatsapp-ai-ashy.vercel.app aur wa.me/923115276781');
+  assert.ok(!/WA-123456|https?:|wa\.me|5276781/.test(out), out);
+  assert.match(out, /آرڈر نمبر پیغام میں بھیج دیا ہے/);
+  assert.match(out, /لنک پیغام میں بھیج دیا ہے/);
+});
+
+test('isUsableSpoken: spoken version containing phone digits rejected', () => {
+  const orig = 'Demo number 03115276781 hai';
+  assert.strictEqual(isUsableSpoken(orig, 'ڈیمو نمبر 03115276781 ہے۔'), false);
+  assert.strictEqual(isUsableSpoken(orig, 'نمبر پیغام میں بھیج دیا ہے۔'), true);
+});
+
+test('buildVoiceSettings: speed default 1.12, env override clamped', () => {
+  const { buildVoiceSettings } = require('../services/tts');
+  assert.strictEqual(buildVoiceSettings({}).speed, 1.12);
+  assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: '1.05' }).speed, 1.05);
+  assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: '2' }).speed, 1.2);
+  assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: '0.5' }).speed, 0.9);
+  assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: 'abc' }).speed, 1.12);
 });

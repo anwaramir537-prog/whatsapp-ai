@@ -113,6 +113,35 @@ function spokenAmountsMatch(original, spoken) {
   return true;
 }
 
+// Deterministic strip BEFORE any AI step (Nasir listening test 2026-12-17:
+// voice read 03115276781 wrong in Urdu). Prompt rules alone are not enough —
+// the paraphrase could disobey and the verbatim fallback kept numbers
+// exactly. Phone numbers, links and order numbers are replaced with a
+// spoken-safe Urdu phrase; prices/amounts stay untouched.
+const PHONE_RE = /(?:\+?92|0)[\s-]?3\d{2}[\s-]?\d{7}\b/g;
+const LONG_DIGITS_RE = /\b\d[\d\s-]{8,}\d\b/g;
+
+function sanitizeForSpeech(text) {
+  let t = String(text || '');
+  t = t.replace(/https?:\/\/\S+|www\.\S+|wa\.me\/\S+/gi, ' لنک پیغام میں بھیج دیا ہے ');
+  t = t.replace(/WA-\d+/gi, ' آرڈر نمبر پیغام میں بھیج دیا ہے ');
+  t = t.replace(PHONE_RE, ' نمبر پیغام میں بھیج دیا ہے ');
+  t = t.replace(LONG_DIGITS_RE, (m) => (m.replace(/\D/g, '').length >= 10 ? ' نمبر پیغام میں بھیج دیا ہے ' : m));
+  t = t.replace(/\s+/g, ' ').trim();
+  // Avoid repeating the same phrase back-to-back.
+  t = t.replace(/(نمبر پیغام میں بھیج دیا ہے)(\s+\1)+/g, '$1');
+  t = t.replace(/(لنک پیغام میں بھیج دیا ہے)(\s+\1)+/g, '$1');
+  return t;
+}
+
+function containsPhoneLike(text) {
+  const t = normalizeDigits(text);
+  if (/(?:\+?92|0)[\s-]?3\d{2}[\s-]?\d{7}\b/.test(t)) return true;
+  if (/WA-\d+/i.test(t)) return true;
+  const runs = t.match(/\d[\d\s-]{8,}\d/g) || [];
+  return runs.some((m) => m.replace(/\D/g, '').length >= 10);
+}
+
 function buildSpokenMessages(text) {
   return [
     {
@@ -120,7 +149,7 @@ function buildSpokenMessages(text) {
       content:
         'You rewrite a WhatsApp shop reply into a SHORT spoken version for a voice note, in natural Pakistani Urdu, written in Urdu script. ' +
         'Speak in your own words like a shopkeeper talking — do NOT read the original word-for-word. ' +
-        'Rules: 1 to 3 short sentences, maximum 60 words. Same facts only — never change or invent any price, amount, date, quantity or order number. ' +
+        'Rules: 1 to 2 short sentences, maximum 40 words, simple common everyday Urdu words only. Avoid English words except the brand names Wrap AI and WhatsApp. Same facts only — never change or invent any price, amount, date, quantity or order number. ' +
         'Write every price and number as Urdu words (for example Rs. 999 becomes نو سو ننانوے روپے, 7 days becomes سات دن). ' +
         'Never read a website link or phone number aloud; instead say the link or number has been sent in the message (لنک پیغام میں بھیج دیا ہے). ' +
         'No emojis, no markdown, no lists, no headings. Keep a greeting only if the original has one. ' +
@@ -137,7 +166,8 @@ function isUsableSpoken(original, spoken) {
   const s = String(spoken || '').trim();
   if (!s) return false;
   if (s.length > 600) return false;
-  if (s.split(/\s+/).length > 80) return false;
+  if (s.split(/\s+/).length > 55) return false;
+  if (containsPhoneLike(s)) return false;
   if (!/[؀-ۿ]/.test(s)) return false;
   if (/https?:\/\/|www\./i.test(s)) return false;
   return spokenAmountsMatch(original, s);
@@ -150,4 +180,6 @@ module.exports = {
   spokenAmountsMatch,
   buildSpokenMessages,
   isUsableSpoken,
+  sanitizeForSpeech,
+  containsPhoneLike,
 };

@@ -1,5 +1,5 @@
 const fetch = global.fetch || require('node-fetch');
-const { buildSpokenMessages, isUsableSpoken } = require('../utils/spokenVersion');
+const { buildSpokenMessages, isUsableSpoken, sanitizeForSpeech } = require('../utils/spokenVersion');
 
 // Voice-note TTS for WhatsApp replies.
 // Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
@@ -100,6 +100,16 @@ async function toSpokenVersion(text) {
   }
 }
 
+// Nasir listening test 2026-12-17: voice too slow. ElevenLabs
+// voice_settings.speed (0.7-1.2 supported on multilingual v2); default
+// 1.12, env override ELEVENLABS_TTS_SPEED, clamped 0.9-1.2.
+function buildVoiceSettings(env = process.env) {
+  let speed = parseFloat(env.ELEVENLABS_TTS_SPEED);
+  if (!Number.isFinite(speed)) speed = 1.12;
+  speed = Math.min(1.2, Math.max(0.9, speed));
+  return { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed };
+}
+
 async function synthesizeWithElevenLabs(text) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
@@ -115,7 +125,7 @@ async function synthesizeWithElevenLabs(text) {
     body: JSON.stringify({
       text,
       model_id: model,
-      voice_settings: { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
+      voice_settings: buildVoiceSettings(),
     }),
   });
   if (!r.ok) {
@@ -154,7 +164,11 @@ async function synthesizeWithOpenAI(text) {
 
 async function synthesizeTTSAudio(text, opts = {}) {
   const trimmed = trimForSpeech(text);
-  const input = (await toSpokenVersion(trimmed)) || (await toUrduScript(trimmed));
+  // Strip phone numbers / links / order numbers deterministically BEFORE
+  // both the paraphrase and the verbatim fallback, so the voice can never
+  // read 03115276781 aloud wrong (Nasir, 2026-12-17).
+  const sanitized = sanitizeForSpeech(trimmed);
+  const input = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
@@ -169,4 +183,4 @@ async function synthesizeTTSAudio(text, opts = {}) {
   return synthesizeWithOpenAI(input);
 }
 
-module.exports = { synthesizeTTSAudio };
+module.exports = { synthesizeTTSAudio, buildVoiceSettings };
