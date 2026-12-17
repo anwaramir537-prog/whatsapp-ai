@@ -40,3 +40,69 @@ test('English stays English', () => {
     'Thanks for your message. Our team will get back to you shortly.'
   );
 });
+
+const { isRomanUrdu } = require('../utils/fallbackReply');
+
+test('spelling variants mara/kaya/ha detected as Roman Urdu', () => {
+  assert.strictEqual(isRomanUrdu('Mara name Abdul rauf ha'), true);
+  assert.strictEqual(isRomanUrdu('Mara name kaya ha'), true);
+  assert.strictEqual(isRomanUrdu('bhai kitny paise hain, batao'), true);
+  assert.strictEqual(isRomanUrdu('mujy product chahye'), true);
+});
+
+test('pure English stays English despite variant list', () => {
+  assert.strictEqual(isRomanUrdu('Hello, I need some information.'), false);
+  assert.strictEqual(isRomanUrdu('What is the main product price?'), false);
+  assert.strictEqual(
+    fallbackReply('Please share your catalogue.'),
+    'Thanks for your message. Our team will get back to you shortly.'
+  );
+});
+
+test("Nasir's exact messages: introduction ack + name recall from history", () => {
+  const intro = fallbackReply('Mara name Abdul rauf ha');
+  assert.match(intro, /Khush aamdeed, Abdul Rauf!/);
+  const history = [
+    { role: 'user', text: 'Mara name Abdul rauf ha' },
+    { role: 'assistant', text: intro },
+  ];
+  assert.strictEqual(
+    fallbackReply('Mara name kaya ha', history),
+    'Ji, aap ka naam Abdul Rauf hai.'
+  );
+});
+
+test('name recall: standard Roman Urdu and English', () => {
+  const urduHistory = [{ role: 'user', text: 'Mera naam Ali hai' }];
+  assert.strictEqual(
+    fallbackReply('Mera naam kya hai?', urduHistory),
+    'Ji, aap ka naam Ali hai.'
+  );
+  const englishHistory = [{ role: 'user', text: 'My name is Sarah' }];
+  assert.strictEqual(
+    fallbackReply('What is my name?', englishHistory),
+    'Your name is Sarah.'
+  );
+  assert.match(fallbackReply('My name is Sarah'), /Welcome, Sarah!/);
+});
+
+test('name question without history asks instead of inventing', () => {
+  assert.match(fallbackReply('Mara name kaya ha'), /naam nahi bataya/);
+  assert.match(fallbackReply('What is my name?'), /haven't told me/);
+});
+
+test('assistant echo in history is not trusted as introduction', () => {
+  const history = [{ role: 'assistant', text: 'Mera naam Bot hai' }];
+  assert.match(fallbackReply('Mera naam kya hai?', history), /naam nahi bataya/);
+});
+
+test('introduction with another intent keeps intent reply (Baji/price first)', () => {
+  assert.match(
+    fallbackReply('Mera naam Ali hai. Kya aap mujhe Baji keh kar bula sakte hain?'),
+    /^Ji Baji/
+  );
+  assert.match(
+    fallbackReply('Mara name Ali ha, product ki price batao'),
+    /kis product/
+  );
+});
