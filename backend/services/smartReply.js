@@ -1,6 +1,7 @@
 const { getFAQs, getFAQsCached, jaccard } = require('./faq');
 const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
+const { fallbackReply } = require('../utils/fallbackReply');
 
 // Near-match floor: below the strict FAQ threshold, a best candidate at or
 // above this score is very likely the right topic (e.g. Roman Urdu spelling
@@ -63,7 +64,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
 
   // 2) AI fallback with the full FAQ knowledge base (existing behaviour)
   if (!aiEnabled) {
-    return { source: 'manual', text: 'Thanks for your message. Our team will get back to you shortly.' };
+    return { source: 'manual', text: fallbackReply(text) };
   }
   const faqItems = await getFAQs(userId, 40);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history });
@@ -71,11 +72,11 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
-    return { source: 'ai', text: (txt || '').trim() || 'Sorry, I could not find an answer.', provider };
+    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text), provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
     // Graceful fallback if AI fails or key missing
-    return { source: 'manual', text: 'Thanks for your message. Our team will get back to you shortly.' };
+    return { source: 'manual', text: fallbackReply(text) };
   }
 }
 
