@@ -21,7 +21,8 @@ const { mediaUploadMiddleware, uploadMedia, listMedia, deleteMedia } = require('
 const { createLink, listLinks, deleteLink } = require('./controllers/linksController');
 const { connectDB } = require('./db');
 const { restoreAllSessions, sendRaw } = require('./services/whatsappBaileys');
-const { listOrders, updateOrderStatus } = require('./controllers/ordersController');
+const { listOrders, getOrder, updateOrderStatus } = require('./controllers/ordersController');
+const { listPaymentProofs, confirmPaymentProof, rejectPaymentProof } = require('./controllers/paymentProofsController');
 const { startFollowUps } = require('./services/followUp');
 const { listUdhaar, createUdhaar, updateUdhaar, deleteUdhaar, remindNow } = require('./controllers/udhaarController');
 const { startUdhaarReminders } = require('./services/udhaarReminders');
@@ -83,7 +84,13 @@ app.get('/api/chat/analytics/:userId', authMiddleware, analytics);
 
 // Order routes
 app.get('/api/orders/:userId', authMiddleware, listOrders);
+app.get('/api/orders/:userId/:id', authMiddleware, getOrder);
 app.put('/api/orders/:userId/:id', authMiddleware, updateOrderStatus);
+
+// Payment screenshot check routes (seller confirm/reject karta hai)
+app.get('/api/payment-proofs/:userId', authMiddleware, listPaymentProofs);
+app.post('/api/payment-proofs/:userId/:id/confirm', authMiddleware, confirmPaymentProof);
+app.post('/api/payment-proofs/:userId/:id/reject', authMiddleware, rejectPaymentProof);
 
 // Udhaar Wasooli routes
 app.get('/api/udhaar/:userId', authMiddleware, listUdhaar);
