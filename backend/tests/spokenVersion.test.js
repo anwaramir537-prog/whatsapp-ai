@@ -109,3 +109,46 @@ test('buildVoiceSettings: speed default 1.12, env override clamped', () => {
   assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: '0.5' }).speed, 0.9);
   assert.strictEqual(buildVoiceSettings({ ELEVENLABS_TTS_SPEED: 'abc' }).speed, 1.12);
 });
+
+test('ElevenLabs model: default eleven_v3 (Urdu), env override respected', () => {
+  const { resolveElevenLabsModel, isUrduCapableModel } = require('../services/tts');
+  assert.strictEqual(resolveElevenLabsModel({}), 'eleven_v3');
+  assert.strictEqual(resolveElevenLabsModel({ ELEVENLABS_TTS_MODEL: 'eleven_v4' }), 'eleven_v4');
+  assert.strictEqual(resolveElevenLabsModel({ ELEVENLABS_TTS_MODEL: '  ' }), 'eleven_v3');
+  assert.strictEqual(isUrduCapableModel('eleven_v3'), true);
+  assert.strictEqual(isUrduCapableModel('eleven_v4_turbo'), true);
+  assert.strictEqual(isUrduCapableModel('eleven_multilingual_v2'), false);
+});
+
+test('buildElevenLabsRequest: v3 gets language_code ur + stability/speed only', () => {
+  const { buildElevenLabsRequest } = require('../services/tts');
+  const body = buildElevenLabsRequest('سلام، قیمت نو سو ننانوے روپے ہے۔', {});
+  assert.strictEqual(body.model_id, 'eleven_v3');
+  assert.strictEqual(body.language_code, 'ur');
+  assert.deepStrictEqual(body.voice_settings, { stability: 0.5, speed: 1.12 });
+});
+
+test('buildElevenLabsRequest: v4 no speed, v2 fallback full settings no language_code', () => {
+  const { buildElevenLabsRequest } = require('../services/tts');
+  const v4 = buildElevenLabsRequest('سلام۔', { ELEVENLABS_TTS_MODEL: 'eleven_v4' });
+  assert.strictEqual(v4.language_code, 'ur');
+  assert.deepStrictEqual(v4.voice_settings, { stability: 0.5, similarity_boost: 0.8 });
+  const v2 = buildElevenLabsRequest('سلام۔', {}, 'eleven_multilingual_v2');
+  assert.strictEqual('language_code' in v2, false);
+  assert.strictEqual(v2.voice_settings.speed, 1.12);
+  assert.strictEqual(v2.voice_settings.use_speaker_boost, true);
+});
+
+test('elevenLabsModelAttempts: primary then multilingual v2 fallback once', () => {
+  const { elevenLabsModelAttempts } = require('../services/tts');
+  assert.deepStrictEqual(elevenLabsModelAttempts({}), ['eleven_v3', 'eleven_multilingual_v2']);
+  assert.deepStrictEqual(
+    elevenLabsModelAttempts({ ELEVENLABS_TTS_MODEL: 'eleven_multilingual_v2' }),
+    ['eleven_multilingual_v2']
+  );
+});
+
+test('buildSpokenMessages: Urdu punctuation instruction present', () => {
+  const msgs = buildSpokenMessages('Price Rs. 999 hai?');
+  assert.match(msgs[0].content, /Urdu punctuation \(۔ ، ؟\)/);
+});

@@ -152,7 +152,7 @@ function buildSpokenMessages(text) {
         'Rules: 1 to 2 short sentences, maximum 40 words, simple common everyday Urdu words only. Avoid English words except the brand names Wrap AI and WhatsApp. Same facts only — never change or invent any price, amount, date, quantity or order number. ' +
         'Write every price and number as Urdu words (for example Rs. 999 becomes نو سو ننانوے روپے, 7 days becomes سات دن). ' +
         'Never read a website link or phone number aloud; instead say the link or number has been sent in the message (لنک پیغام میں بھیج دیا ہے). ' +
-        'No emojis, no markdown, no lists, no headings. Keep a greeting only if the original has one. ' +
+        'No emojis, no markdown, no lists, no headings. Use proper Urdu punctuation (۔ ، ؟) so pauses sound natural. Keep a greeting only if the original has one. ' +
         'Use the word باجی only if the original uses it. Keep brand names as they are. ' +
         'Output ONLY the spoken Urdu text, nothing else.',
     },
