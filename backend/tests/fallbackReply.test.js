@@ -4,7 +4,7 @@ const { fallbackReply } = require('../utils/fallbackReply');
 
 test('Roman Urdu product price -> clarifying question, no invented price', () => {
   const r = fallbackReply('Kya aap mujhe product ki price bata sakte hain?');
-  assert.match(r, /kis product/);
+  assert.match(r, /konsay product/i);
   assert.doesNotMatch(r, /Rs\.?\s?\d/);
 });
 
@@ -37,7 +37,7 @@ test('English stays English', () => {
   assert.doesNotMatch(r, /Rs\.?\s?\d/);
   assert.strictEqual(
     fallbackReply('Hello, I need some information.'),
-    'Thanks for your message. Our team will get back to you shortly.'
+    'Thanks for messaging! Let me confirm this and get back to you shortly 🙏'
   );
 });
 
@@ -55,7 +55,7 @@ test('pure English stays English despite variant list', () => {
   assert.strictEqual(isRomanUrdu('What is the main product price?'), false);
   assert.strictEqual(
     fallbackReply('Please share your catalogue.'),
-    'Thanks for your message. Our team will get back to you shortly.'
+    'Thanks for messaging! Let me confirm this and get back to you shortly 🙏'
   );
 });
 
@@ -103,6 +103,6 @@ test('introduction with another intent keeps intent reply (Baji/price first)', (
   );
   assert.match(
     fallbackReply('Mara name Ali ha, product ki price batao'),
-    /kis product/
+    /konsay product/i
   );
 });

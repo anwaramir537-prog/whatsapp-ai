@@ -74,10 +74,29 @@ function isNameQuestion(t) {
     || /\bwhat(?:'s| is) my name\b/.test(t);
 }
 
-function fallbackReply(text, history = []) {
+// First-reply greeting with the dukaan's name, shopkeeper style. Only on
+// the first message of a conversation (empty history) and only when the
+// seller set a business name — never repeated every message.
+function greetingPrefix(identity, urdu) {
+  const businessName = String(identity?.businessName || '').trim();
+  const sellerName = String(identity?.sellerName || '').trim();
+  if (!businessName && !sellerName) return '';
+  if (urdu) {
+    if (businessName && sellerName) return `Assalam o Alaikum! ${businessName} mein khush aamdeed 😊 Main ${sellerName} ki taraf se hazir hoon. `;
+    if (businessName) return `Assalam o Alaikum! ${businessName} mein khush aamdeed 😊 `;
+    return `Assalam o Alaikum! Main ${sellerName} ki taraf se hazir hoon. `;
+  }
+  if (businessName && sellerName) return `Assalam o Alaikum! Welcome to ${businessName} 😊 I'm here on behalf of ${sellerName}. `;
+  if (businessName) return `Assalam o Alaikum! Welcome to ${businessName} 😊 `;
+  return `Assalam o Alaikum! I'm here on behalf of ${sellerName}. `;
+}
+
+function fallbackReply(text, history = [], identity = {}) {
   const t = String(text || '').toLowerCase();
   const urdu = isRomanUrdu(t);
   const hasOrderNumber = /wa-\d{4,}/i.test(t);
+  const firstReply = !Array.isArray(history) || history.length === 0;
+  const greet = firstReply ? greetingPrefix(identity, urdu) : '';
 
   // Customer explicitly asks to be addressed as Baji.
   if (/\bbaji\b/.test(t) && /(bula|keh|kah|call|address)/.test(t)) {
@@ -102,38 +121,44 @@ function fallbackReply(text, history = []) {
 
   // Order status without an order number: ask for it instead of dead-ending.
   if (/\border\b/.test(t) && /(status|kahan|kaha|maloom|malum|track|pohanch|kab milega|kab ayega)/.test(t) && !hasOrderNumber) {
-    return urdu
-      ? 'Ji, zaroor check kar deta hoon. Aap apna order number bhej dein (masalan WA-123456), main foran status bata dunga.'
-      : 'Sure, I can check that. Please share your order number (for example WA-123456) and I will confirm the status right away.';
+    return greet + (urdu
+      ? 'Ji, abhi check kar deta hoon. Bas apna order number bhej dein (masalan WA-123456) 🙏'
+      : 'Sure, let me check right away. Just share your order number (for example WA-123456) 🙏');
   }
 
   // Delivery charges unknown: never invent an amount; ask city + confirm.
   if (/delivery/.test(t) && /(charge|charges|fee|kitne|kitny|kitna|cost)/.test(t)) {
-    return urdu
-      ? 'Delivery charges shehar ke hisaab se hote hain. Aap apna shehar bata dein, main team se confirm karke sahi charges bata deta hoon — andazay se koi amount nahi bataunga.'
-      : 'Delivery charges depend on your city. Please share your city and I will confirm the exact charges with the team — I will not guess an amount.';
+    return greet + (urdu
+      ? 'Delivery charges shehar par hain. Aap kis shehar se hain? Confirm karke sahi charges bata deta hoon, andaza nahi lagaunga 😊'
+      : 'Delivery charges depend on your city. Which city are you in? I will confirm the exact charges — no guessing 😊');
   }
 
   // Generic product price: ask which product instead of dead-ending.
   if (/(price|qeemat|qimat|keemat|rate)/.test(t) && /\bproduct\b/.test(t)) {
-    return urdu
-      ? 'Ji, zaroor. Aap kis product ki price maloom karna chahte hain? Product ka naam ya photo bhej dein, main sahi price confirm karke bata deta hoon.'
-      : 'Sure. Which product would you like the price for? Please share the product name or a photo and I will confirm the exact price.';
+    return greet + (urdu
+      ? 'Ji zaroor 😊 Konsay product ki price chahiye? Naam ya photo bhej dein, sahi rate bata deta hoon.'
+      : 'Sure 😊 Which product do you need the price for? Share the name or a photo and I will confirm the exact rate.');
   }
 
   // Clear name introduction with no other intent above: acknowledge warmly
   // by name instead of the generic dead-end.
   const introduced = extractName(text);
   if (introduced) {
+    if (greet) {
+      return greet + (urdu ? `Batayein ${introduced}, kya madad karun?` : `How can I help you, ${introduced}?`);
+    }
     return urdu
-      ? `Khush aamdeed, ${introduced}! Batayein, main aap ki kya madad karun?`
+      ? `Khush aamdeed, ${introduced}! Batayein, kya madad karun?`
       : `Welcome, ${introduced}! How can I help you?`;
   }
 
-  // Generic fallback, language-matched.
+  // Generic fallback, language-matched, human andaaz (no call-centre line).
+  if (greet) {
+    return greet + (urdu ? 'Batayein, kya madad karun?' : 'How can I help you?');
+  }
   return urdu
-    ? 'Shukriya! Aap ka message mil gaya hai. Team jald confirm karke aap ko jawab degi.'
-    : 'Thanks for your message. Our team will get back to you shortly.';
+    ? 'Shukriya message ke liye! Ye baat confirm karke jald jawab deta hoon 🙏'
+    : 'Thanks for messaging! Let me confirm this and get back to you shortly 🙏';
 }
 
-module.exports = { fallbackReply, isRomanUrdu, extractName, findNameInHistory };
+module.exports = { fallbackReply, isRomanUrdu, extractName, findNameInHistory, greetingPrefix };

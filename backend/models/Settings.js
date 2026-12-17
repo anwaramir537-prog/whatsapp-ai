@@ -7,6 +7,7 @@ const settingsSchema = new mongoose.Schema(
     faqThreshold: { type: Number, default: 0.42 },
     alertNumber: { type: String, default: '' }, // seller's own WhatsApp for alerts
     followUpEnabled: { type: Boolean, default: true },
+    businessName: { type: String, default: '' }, // dukaan/business ka naam, bot salam mein istemal karta hai
   },
   { timestamps: true }
 );
