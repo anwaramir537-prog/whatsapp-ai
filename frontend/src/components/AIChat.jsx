@@ -13,11 +13,15 @@ export default function AIChat() {
     const msg = input.trim()
     if (!msg) return
     setInput('')
+    // Previous session messages go with the request so the bot remembers
+    // context (name, product) like it does on WhatsApp. Current msg is
+    // sent separately as `text`, so it is not part of history.
+    const prior = history.slice(-10).map(m => ({ role: m.role, text: m.text }))
     setHistory(h => [...h, { role: 'user', text: msg }])
     setLoading(true)
     setError('')
     try {
-      const { data } = await api.post(`/ai/ask/${user.id}`, { text: msg })
+      const { data } = await api.post(`/ai/ask/${user.id}`, { text: msg, history: prior })
       const reply = data?.text || ''
       const source = data?.source || ''
       setHistory(h => [...h, { role: 'assistant', text: reply, source }])
