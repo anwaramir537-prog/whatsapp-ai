@@ -10,6 +10,7 @@ export default function SettingsPanel() {
   const [logLevel, setLogLevel] = useState('info')
   const [alertNumber, setAlertNumber] = useState('')
   const [followUpEnabled, setFollowUpEnabled] = useState(true)
+  const [businessName, setBusinessName] = useState('')
 
   const load = async () => {
     try {
@@ -21,6 +22,7 @@ export default function SettingsPanel() {
       setFaqThreshold(Number(s.settings.faqThreshold || 0.42))
       setAlertNumber(s.settings.alertNumber || '')
       setFollowUpEnabled(s.settings.followUpEnabled !== false)
+      setBusinessName(s.settings.businessName || '')
       setLogLevel(c.level || 'info')
       localStorage.setItem('logLevel', c.level || 'info')
     } catch {}
@@ -30,7 +32,7 @@ export default function SettingsPanel() {
     setSaving(true)
     setMsg('')
     try {
-      await api.put(`/settings/${user.id}`, { aiEnabled, faqThreshold, alertNumber, followUpEnabled })
+      await api.put(`/settings/${user.id}`, { aiEnabled, faqThreshold, alertNumber, followUpEnabled, businessName })
       await api.post(`/config/log-level`, { level: logLevel })
       localStorage.setItem('logLevel', logLevel)
       setMsg('Saved')
@@ -45,6 +47,11 @@ export default function SettingsPanel() {
   return (
     <div className="p-4 border rounded bg-white space-y-3">
       <div className="font-semibold">AI & FAQ Settings</div>
+      <div>
+        <div className="text-sm text-gray-700">Dukaan / Business ka naam</div>
+        <input value={businessName} onChange={e=>setBusinessName(e.target.value)} placeholder="Masalan: Noorvia Enterprise" className="border rounded px-2 py-1 w-full" />
+        <div className="text-xs text-gray-500 mt-1">Bot customer ko salam mein yehi naam le kar khush aamdeed kahega, taake jawab dukaan ki taraf se lage.</div>
+      </div>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={aiEnabled} onChange={e=>setAiEnabled(e.target.checked)} />
         <span>Enable AI fallback when FAQ has no match</span>

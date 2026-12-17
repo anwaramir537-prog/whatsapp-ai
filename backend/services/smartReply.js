@@ -2,6 +2,7 @@ const { getFAQs, getFAQsCached, jaccard } = require('./faq');
 const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
+const { getSellerIdentity } = require('./sellerIdentity');
 
 // Near-match floor: below the strict FAQ threshold, a best candidate at or
 // above this score is very likely the right topic (e.g. Roman Urdu spelling
@@ -22,11 +23,12 @@ async function rankFAQs(userId, text, limit = 3) {
   }
 }
 
-async function composeFromFAQs({ text, history, ranked }) {
+async function composeFromFAQs({ text, history, ranked, identity }) {
   const prompt = buildSmartPrompt({
     userMessage: text,
     faqItems: ranked.map((r) => r.item),
     history,
+    identity,
   });
   const ai = await askAI({ prompt, system: undefined });
   const txt = (typeof ai === 'string' ? ai : ai.text || '').trim();
@@ -35,6 +37,9 @@ async function composeFromFAQs({ text, history, ranked }) {
 }
 
 async function smartReply({ userId, text, history = [], aiEnabled = true, threshold = 0.42 }) {
+  // Seller/dukaan identity so replies greet with the business name and
+  // sound like the shop itself. Fail-safe empty inside the loader.
+  const identity = await getSellerIdentity(userId);
   const ranked = await rankFAQs(userId, text);
   const best = ranked[0] || null;
 
@@ -44,7 +49,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const confident = best.score >= threshold;
     if (aiEnabled) {
       try {
-        const composed = await composeFromFAQs({ text, history, ranked });
+        const composed = await composeFromFAQs({ text, history, ranked, identity });
         return {
           source: confident ? 'faq' : 'ai',
           text: composed.text,
@@ -64,19 +69,19 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
 
   // 2) AI fallback with the full FAQ knowledge base (existing behaviour)
   if (!aiEnabled) {
-    return { source: 'manual', text: fallbackReply(text, history) };
+    return { source: 'manual', text: fallbackReply(text, history, identity) };
   }
   const faqItems = await getFAQs(userId, 40);
-  const prompt = buildAIPrompt({ userMessage: text, faqItems, history });
+  const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity });
   try {
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
-    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text, history), provider };
+    return { source: 'ai', text: (txt || '').trim() || fallbackReply(text, history, identity), provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
     // Graceful fallback if AI fails or key missing
-    return { source: 'manual', text: fallbackReply(text, history) };
+    return { source: 'manual', text: fallbackReply(text, history, identity) };
   }
 }
 
