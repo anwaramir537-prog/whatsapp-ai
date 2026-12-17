@@ -11,8 +11,7 @@ function authDir(userId) {
 exports.connectWhatsApp = async (req, res) => {
   try {
     const userId = String(req.params.userId);
-    // Connect endpoint can be called without auth; if auth is present, enforce match
-    if (req.user && req.user.id !== userId) return res.status(403).json({ error: 'forbidden' });
+    if (req.user?.id !== userId) return res.status(403).json({ error: 'forbidden' });
     const io = req.app.get('io');
     await initBaileys(userId, io);
     const status = getStatus(userId);
@@ -25,7 +24,7 @@ exports.connectWhatsApp = async (req, res) => {
 exports.requestPairing = async (req, res) => {
   try {
     const userId = String(req.params.userId);
-    if (req.user && req.user.id !== userId) return res.status(403).json({ error: 'forbidden' });
+    if (req.user?.id !== userId) return res.status(403).json({ error: 'forbidden' });
     const phone = req.body?.phone;
     if (!phone) return res.status(400).json({ error: 'phone required' });
     const io = req.app.get('io');

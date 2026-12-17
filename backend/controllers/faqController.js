@@ -2,6 +2,7 @@ const multer = require('multer');
 const { PDFParse } = require('pdf-parse');
 const { upsertFAQs } = require('../services/faq');
 const { connectDB } = require('../db');
+const { parseFAQCSV } = require('../utils/csv');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -153,27 +154,6 @@ exports.listFAQ = async (req, res) => {
   }
 };
 
-function parseCSV(buf) {
-  try {
-    const text = buf.toString('utf8');
-    const lines = text.split(/\r?\n/).filter(Boolean);
-    if (!lines.length) return [];
-    const header = lines[0].split(',').map(h => h.trim().toLowerCase());
-    const qi = header.findIndex(h => h === 'question' || h === 'q');
-    const ai = header.findIndex(h => h === 'answer' || h === 'a');
-    const rows = [];
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split(',');
-      const q = (cols[qi] || '').trim();
-      const a = (cols[ai] || '').trim();
-      if (q && a) rows.push({ question: q, answer: a });
-    }
-    return rows;
-  } catch {
-    return [];
-  }
-}
-
 exports.importFAQCSV = async (req, res) => {
   try {
     await connectDB();
@@ -182,7 +162,7 @@ exports.importFAQCSV = async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'file required' });
     const name = (req.file.originalname || '').toLowerCase();
     if (!name.endsWith('.csv')) return res.status(400).json({ error: 'please upload a .csv file with Question,Answer columns' });
-    const items = parseCSV(req.file.buffer).slice(0, 2000);
+    const items = parseFAQCSV(req.file.buffer).slice(0, 2000);
 
     // Default behavior: replace existing FAQs on CSV import unless ?merge=1 is passed
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
