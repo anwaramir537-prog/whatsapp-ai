@@ -1,4 +1,5 @@
 const fetch = global.fetch || require('node-fetch');
+const { buildSpokenMessages, isUsableSpoken } = require('../utils/spokenVersion');
 
 // Voice-note TTS for WhatsApp replies.
 // Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
@@ -59,6 +60,46 @@ async function toUrduScript(text) {
   }
 }
 
+// Spoken paraphrase (Nasir, 2026-12-17): the voice speaks in its own
+// words instead of reading the text reply verbatim, which made mistakes
+// on prices, numbers, English words and links. Groq rewrites the reply
+// into a short spoken Urdu version (amounts as Urdu words, no links read
+// aloud); a code guard rejects any version whose amounts differ from the
+// original. Any failure returns null and the caller uses the old verbatim
+// toUrduScript path — voice never breaks the reply flow.
+// Kill switch: VOICE_SPOKEN_PARAPHRASE=false.
+async function toSpokenVersion(text) {
+  if (String(process.env.VOICE_SPOKEN_PARAPHRASE || '').toLowerCase() === 'false') return null;
+  const key = process.env.GROQ_API_KEY;
+  if (!key || !text) return null;
+  try {
+    const model = process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let r;
+    try {
+      r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          messages: buildSpokenMessages(text),
+        }),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    const j = await r.json();
+    if (!r.ok) return null;
+    const out = (j?.choices?.[0]?.message?.content || '').trim();
+    return isUsableSpoken(text, out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 async function synthesizeWithElevenLabs(text) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
@@ -112,7 +153,8 @@ async function synthesizeWithOpenAI(text) {
 }
 
 async function synthesizeTTSAudio(text, opts = {}) {
-  const input = await toUrduScript(trimForSpeech(text));
+  const trimmed = trimForSpeech(text);
+  const input = (await toSpokenVersion(trimmed)) || (await toUrduScript(trimmed));
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
