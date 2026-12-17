@@ -1,5 +1,5 @@
 const fetch = global.fetch || require('node-fetch');
-const { buildSpokenMessages, isUsableSpoken } = require('../utils/spokenVersion');
+const { buildSpokenMessages, isUsableSpoken, sanitizeForSpeech } = require('../utils/spokenVersion');
 
 // Voice-note TTS for WhatsApp replies.
 // Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
@@ -100,11 +100,58 @@ async function toSpokenVersion(text) {
   }
 }
 
-async function synthesizeWithElevenLabs(text) {
+// Nasir listening test 2026-12-17: voice too slow + wrong Urdu words.
+// Root cause: default model was eleven_multilingual_v2, whose 29-language
+// list does NOT include Urdu (ElevenLabs docs, checked 2026-12-17).
+// Eleven v3 and v4 both list Urdu (ur); v4 has no speed setting, and
+// Nasir complained the voice is slow, so default is eleven_v3 (Urdu +
+// speed + cloned voices). Env ELEVENLABS_TTS_MODEL still overrides.
+const ELEVENLABS_DEFAULT_MODEL = 'eleven_v3';
+const ELEVENLABS_FALLBACK_MODEL = 'eleven_multilingual_v2';
+
+function isUrduCapableModel(model) {
+  return /^eleven_v[34](_|$)/.test(String(model || ''));
+}
+
+function resolveElevenLabsModel(env = process.env) {
+  return String(env.ELEVENLABS_TTS_MODEL || '').trim() || ELEVENLABS_DEFAULT_MODEL;
+}
+
+// Voice settings per model family (ElevenLabs docs 2026-12-17):
+// - v3: stability (0 Creative / 0.5 Natural / 1 Robust) + speed;
+//   similarity_boost/style/use_speaker_boost are ignored — omit them.
+// - v4: stability + similarity_boost only; no speed/style.
+// - multilingual v2 (fallback): full settings incl. speed.
+// Speed default 1.12 (Nasir: voice too slow), env ELEVENLABS_TTS_SPEED,
+// clamped 0.9-1.2.
+function buildVoiceSettings(env = process.env, model = resolveElevenLabsModel(env)) {
+  let speed = parseFloat(env.ELEVENLABS_TTS_SPEED);
+  if (!Number.isFinite(speed)) speed = 1.12;
+  speed = Math.min(1.2, Math.max(0.9, speed));
+  if (/^eleven_v3(_|$)/.test(model)) return { stability: 0.5, speed };
+  if (/^eleven_v4(_|$)/.test(model)) return { stability: 0.5, similarity_boost: 0.8 };
+  return { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed };
+}
+
+// Request body builder (pure, tested). language_code 'ur' only for the
+// v3/v4 family — multilingual v2 does not support language_code.
+function buildElevenLabsRequest(text, env = process.env, model = resolveElevenLabsModel(env)) {
+  const body = { text, model_id: model, voice_settings: buildVoiceSettings(env, model) };
+  if (isUrduCapableModel(model)) body.language_code = 'ur';
+  return body;
+}
+
+// Model attempt order: chosen model first, then multilingual v2 once as
+// fallback (plan/model access failure must never break the voice note).
+function elevenLabsModelAttempts(env = process.env) {
+  const primary = resolveElevenLabsModel(env);
+  return primary === ELEVENLABS_FALLBACK_MODEL ? [primary] : [primary, ELEVENLABS_FALLBACK_MODEL];
+}
+
+async function synthesizeWithElevenLabsModel(text, model) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
   const voiceId = process.env.ELEVENLABS_VOICE_ID || ELEVENLABS_DEFAULT_VOICE;
-  const model = process.env.ELEVENLABS_TTS_MODEL || 'eleven_multilingual_v2';
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=opus_48000_64`;
   const r = await fetch(url, {
     method: 'POST',
@@ -112,11 +159,7 @@ async function synthesizeWithElevenLabs(text) {
       'Content-Type': 'application/json',
       'xi-api-key': apiKey,
     },
-    body: JSON.stringify({
-      text,
-      model_id: model,
-      voice_settings: { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
-    }),
+    body: JSON.stringify(buildElevenLabsRequest(text, process.env, model)),
   });
   if (!r.ok) {
     let err;
@@ -127,6 +170,22 @@ async function synthesizeWithElevenLabs(text) {
   }
   const arrayBuf = await r.arrayBuffer();
   return Buffer.from(arrayBuf);
+}
+
+async function synthesizeWithElevenLabs(text) {
+  const attempts = elevenLabsModelAttempts();
+  let lastErr;
+  for (const model of attempts) {
+    try {
+      const audio = await synthesizeWithElevenLabsModel(text, model);
+      console.log('ElevenLabs TTS model used:', model);
+      return audio;
+    } catch (e) {
+      lastErr = e;
+      console.warn('ElevenLabs TTS model failed:', model, e?.message || e);
+    }
+  }
+  throw lastErr;
 }
 
 async function synthesizeWithOpenAI(text) {
@@ -154,7 +213,11 @@ async function synthesizeWithOpenAI(text) {
 
 async function synthesizeTTSAudio(text, opts = {}) {
   const trimmed = trimForSpeech(text);
-  const input = (await toSpokenVersion(trimmed)) || (await toUrduScript(trimmed));
+  // Strip phone numbers / links / order numbers deterministically BEFORE
+  // both the paraphrase and the verbatim fallback, so the voice can never
+  // read 03115276781 aloud wrong (Nasir, 2026-12-17).
+  const sanitized = sanitizeForSpeech(trimmed);
+  const input = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
@@ -169,4 +232,4 @@ async function synthesizeTTSAudio(text, opts = {}) {
   return synthesizeWithOpenAI(input);
 }
 
-module.exports = { synthesizeTTSAudio };
+module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel };
