@@ -6,6 +6,7 @@ import ChatWindow from '../components/ChatWindow'
 import FAQUpload from '../components/FAQUpload'
 import SettingsPanel from '../components/SettingsPanel'
 import OrdersPanel from '../components/OrdersPanel'
+import AgentPanel from '../components/AgentPanel'
 import PaymentProofsPanel from '../components/PaymentProofsPanel'
 import AnalyticsPanel from '../components/AnalyticsPanel'
 import UdhaarPanel from '../components/UdhaarPanel'
@@ -20,6 +21,7 @@ import SEO from '../components/SEO'
 const TABS = [
   { id: 'overview', label: 'Overview', icon: '🏠' },
   { id: 'analytics', label: 'Analytics', icon: '📊' },
+  { id: 'agent', label: 'Agent', icon: '🤖' },
   { id: 'orders', label: 'Orders', icon: '🛒' },
   { id: 'udhaar', label: 'Udhaar', icon: '💸' },
   { id: 'products', label: 'Products', icon: '📦' },
@@ -158,6 +160,7 @@ export default function Dashboard() {
           )}
 
           {tab === 'analytics' && <AnalyticsPanel />}
+          {tab === 'agent' && <AgentPanel goOrders={() => setTab('orders')} />}
           {tab === 'orders' && (
             <div className="space-y-4">
               <PaymentProofsPanel />
@@ -195,7 +198,7 @@ export default function Dashboard() {
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t shadow-[0_-2px_12px_rgba(0,0,0,0.08)] z-40">
-        <div className="grid grid-cols-9">
+        <div className="grid grid-cols-10">
           {TABS.map((t) => navBtn(t, true))}
         </div>
       </nav>

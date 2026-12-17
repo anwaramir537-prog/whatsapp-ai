@@ -100,3 +100,43 @@ test('cancel aur confirm par "nahi" dobara shuru karta hai', () => {
   r = transition(r.state, 'cancel', { products: PRODUCTS });
   assert.equal(r.action, 'cancel');
 });
+
+test('phone: har format qabool (loop bug fix 2026-12-17)', () => {
+  for (const input of [
+    '03001234567', '0300-1234567', '0300 123 4567', '+92 300 1234567',
+    '923001234567', '0092 300 1234567', '۰۳۰۰۱۲۳۴۵۶۷', '٠٣٠٠١٢٣٤٥٦٧',
+    'mera number 03001234567 hai', 'ghar 12, mera number +92-300-1234567 hai',
+    'sifar teen sifar sifar aik do teen char paanch chhe saat', '3001234567',
+  ]) assert.equal(normalizePhone(input), '03001234567', input);
+  assert.equal(normalizePhone('0300123456'), null);
+  assert.equal(normalizePhone('koi number nahi'), null);
+});
+
+function toPhoneStep() {
+  let r = transition(null, '2 kaale suit bhej do', { products: PRODUCTS });
+  r = transition(r.state, 'Ali Raza', { products: PRODUCTS });
+  r = transition(r.state, 'House 12, Gali 3, Lahore', { products: PRODUCTS });
+  assert.equal(r.state.step, 'phone');
+  return r.state;
+}
+
+test('phone loop breaker: 2nd dafa text ki hidayat, 3rd dafa park + escalate', () => {
+  let state = toPhoneStep();
+  let r = transition(state, '123', { products: PRODUCTS });
+  assert.match(r.reply, /sahi nahi lag raha/);
+  r = transition(r.state, 'abc', { products: PRODUCTS });
+  assert.match(r.reply, /text mein likh/);
+  assert.equal(r.action, null);
+  r = transition(r.state, 'xyz', { products: PRODUCTS });
+  assert.equal(r.action, 'park_order');
+  assert.equal(r.state.step, 'pending_contact');
+  assert.equal(r.order.status, 'pending_contact');
+  assert.match(r.escalateReason, /pending_contact/);
+  // Park ke baad aam message loop nahi banata, FAQ ko milta hai.
+  assert.equal(transition(r.state, 'price kya hai?', { products: PRODUCTS }), null);
+  // Sahi number aye to wahin se confirm.
+  const resumed = transition(r.state, 'mera number 0300 1234567 hai', { products: PRODUCTS });
+  assert.equal(resumed.state.step, 'confirm');
+  assert.equal(resumed.state.phone, '03001234567');
+  assert.equal(resumed.state.phoneAttempts, 0);
+});

@@ -13,7 +13,7 @@ const orderSchema = new mongoose.Schema(
     phone: { type: String, default: '' },
     unitPrice: { type: Number, default: null },
     total: { type: Number, default: null },
-    status: { type: String, enum: ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'], default: 'new', index: true },
+    status: { type: String, enum: ['new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'pending_contact'], default: 'new', index: true },
     // Payment Screenshot Check (2026-12-17) — optional, purane orders
     // unaffected (field na ho to 'unpaid' samjha jata hai). 'paid' sirf
     // seller dashboard se proof confirm karne par hota hai, bot khud

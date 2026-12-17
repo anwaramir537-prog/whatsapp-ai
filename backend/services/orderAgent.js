@@ -94,12 +94,59 @@ function matchProduct(hint, products) {
   return best && bestScore >= 1 && !tied ? best : null;
 }
 
-// Pakistani mobile: 03xx-xxxxxxx or +92 3xx xxxxxxx -> "03xxxxxxxxx", else null.
-function normalizePhone(text) {
-  const digits = String(text || '').replace(/\D/g, '');
-  let n = digits;
-  if (n.startsWith('92') && n.length === 12) n = '0' + n.slice(2);
+// Pakistani mobile har aam format mein qabool karo (Nasir live bug
+// 2026-12-17: number qabool na honay par bot loop mein phans gaya tha):
+// 03xxxxxxxxx, 03xx-xxxxxxx, spaces, +92/92/0092 3xx..., Urdu/Arabic
+// digits (۰۱۲۳ / ٠١٢٣), jumlay ke andar number, aur voice se suna hua
+// digit-by-digit (sifar teen aik aik...). Hamesha "03xxxxxxxxx" return.
+function toAsciiDigits(text) {
+  return String(text || '').replace(/[\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g, (ch) => {
+    const c = ch.charCodeAt(0);
+    if (c >= 0x0660 && c <= 0x0669) return String(c - 0x0660);
+    if (c >= 0x06F0 && c <= 0x06F9) return String(c - 0x06F0);
+    return String(c - 0xFF10);
+  });
+}
+
+const DIGIT_WORDS = {
+  sifar: '0', shunya: '0', zero: '0', ek: '1', aik: '1', one: '1',
+  do: '2', two: '2', teen: '3', three: '3', char: '4', chaar: '4', four: '4',
+  paanch: '5', panch: '5', five: '5', chhe: '6', chhay: '6', six: '6',
+  saat: '7', seven: '7', aath: '8', eight: '8', nau: '9', nine: '9',
+  'صفر': '0', 'ایک': '1', 'دو': '2', 'تین': '3', 'چار': '4',
+  'پانچ': '5', 'چھ': '6', 'سات': '7', 'آٹھ': '8', 'نو': '9',
+};
+
+function canonicalPhone(digits) {
+  let n = String(digits || '');
+  if (n.startsWith('0092')) n = '0' + n.slice(4);
+  else if (n.startsWith('92') && n.length === 12) n = '0' + n.slice(2);
+  else if (/^3\d{9}$/.test(n)) n = '0' + n; // 0 ke baghair 3xx...
   return /^03\d{9}$/.test(n) ? n : null;
+}
+
+function normalizePhone(text) {
+  const ascii = toAsciiDigits(text);
+  // 1) Jumlay ke andar phone-jaisa hissa dhoondo (spaces/dash/() ke saath).
+  const embedded = ascii.match(/(?:\+?92|0092|0)?[\s\-()]*3\d(?:[\s\-()]*\d){8}/);
+  if (embedded) {
+    const found = canonicalPhone(embedded[0].replace(/\D/g, ''));
+    if (found) return found;
+  }
+  // 2) Poora text sirf digits samajh kar.
+  const whole = canonicalPhone(ascii.replace(/\D/g, ''));
+  if (whole) return whole;
+  // 3) Voice-transcribed digit words: sifar teen aik aik...
+  const tokens = ascii.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  let run = '';
+  let best = '';
+  for (const t of tokens) {
+    if (DIGIT_WORDS[t] !== undefined) { run += DIGIT_WORDS[t]; if (run.length > best.length) best = run; }
+    else if (/^\d+$/.test(t)) { run += t; if (run.length > best.length) best = run; }
+    else run = '';
+  }
+  if (best.length >= 10) return canonicalPhone(best.slice(-12)) || canonicalPhone(best);
+  return null;
 }
 
 function makeOrderNumber(seed) {
@@ -108,7 +155,7 @@ function makeOrderNumber(seed) {
 }
 
 function blankState() {
-  return { step: 'product', product: '', productId: null, unitPrice: null, quantity: null, name: '', address: '', phone: '' };
+  return { step: 'product', product: '', productId: null, unitPrice: null, quantity: null, name: '', address: '', phone: '', phoneAttempts: 0, parkedOrderId: null };
 }
 
 function nextMissing(state) {
@@ -202,6 +249,18 @@ function transition(state, text, { products = [] } = {}) {
 
   const next = { ...blankState(), ...state };
 
+  // Parked order (number na milne par seller ko alert gaya tha): customer
+  // sahi number bhej de to wahin se confirm par jao; warna FAQ/smart
+  // reply ko handle karne do — loop kabhi nahi.
+  if (next.step === 'pending_contact') {
+    const phone = normalizePhone(clean);
+    if (!phone) return null;
+    next.phone = phone;
+    next.phoneAttempts = 0;
+    next.step = 'confirm';
+    return { state: next, reply: confirmText(next), action: null };
+  }
+
   if (next.step === 'product') {
     const parsed = parseOrderIntent(clean);
     if (parsed.quantity && !next.quantity) next.quantity = parsed.quantity;
@@ -228,9 +287,31 @@ function transition(state, text, { products = [] } = {}) {
   } else if (next.step === 'phone') {
     const phone = normalizePhone(clean);
     if (!phone) {
-      return { state: next, reply: 'Ye number sahi nahi lag raha. Apna mobile number is tarah likh dein: 03001234567', action: null };
+      next.phoneAttempts = (Number(next.phoneAttempts) || 0) + 1;
+      if (next.phoneAttempts === 1) {
+        return { state: next, reply: 'Ye number sahi nahi lag raha. Apna mobile number is tarah likh dein: 03001234567', action: null };
+      }
+      if (next.phoneAttempts === 2) {
+        return { state: next, reply: 'Maazrat, number phir bhi samajh nahi aya. Meharbani karke number voice mein nahi, text mein likh kar bhejein, masalan: 03001234567. Agar phir bhi na ho to hamari team khud aap se rabta kar legi.', action: null };
+      }
+      // Loop breaker: teesri dafa bhi na mile to seller ko alert, order
+      // pending_contact park — aik hi sawal baar baar kabhi nahi.
+      next.step = 'pending_contact';
+      return {
+        state: next,
+        reply: 'Koi baat nahi, aap ka order note kar liya hai. Hamari team khud aap se rabta karke number confirm kar legi. Shukriya!',
+        action: 'park_order',
+        escalateReason: `Customer ka mobile number 3 koshishon mein nahi mila. Order pending_contact park kar diya hai: ${next.product} x ${next.quantity || 1}, ${next.name}, ${next.address}. Aap khud rabta karein.`,
+        order: {
+          customerName: next.name, product: next.product, quantity: next.quantity,
+          phone: '', address: next.address, unitPrice: next.unitPrice,
+          total: next.unitPrice ? next.unitPrice * next.quantity : null,
+          orderNumber: makeOrderNumber(), status: 'pending_contact',
+        },
+      };
     }
     next.phone = phone;
+    next.phoneAttempts = 0;
   } else if (next.step === 'confirm') {
     if (YES.test(clean)) {
       const order = {
@@ -242,6 +323,7 @@ function transition(state, text, { products = [] } = {}) {
         unitPrice: next.unitPrice,
         total: next.unitPrice ? next.unitPrice * next.quantity : null,
         orderNumber: makeOrderNumber(),
+        parkedOrderId: next.parkedOrderId || null,
       };
       return {
         state: { step: 'done' },

@@ -37,7 +37,7 @@ exports.updateOrderStatus = async (req, res) => {
     const userId = String(req.params.userId);
     if (req.user?.id !== userId) return res.status(403).json({ error: 'forbidden' });
     const status = String(req.body?.status || '');
-    if (!['new', 'confirmed', 'shipped', 'delivered', 'cancelled'].includes(status)) {
+    if (!['new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'pending_contact'].includes(status)) {
       return res.status(400).json({ error: 'invalid status' });
     }
     const order = await Order.findOneAndUpdate(

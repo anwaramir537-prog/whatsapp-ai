@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 
-const STATUSES = ['new', 'confirmed', 'shipped', 'delivered', 'cancelled']
+const STATUSES = ['new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'pending_contact']
 
 const money = (v) => (v == null || v === '' ? '—' : `Rs. ${Number(v).toLocaleString()}`)
 const when = (v) => (v ? new Date(v).toLocaleString() : '—')
