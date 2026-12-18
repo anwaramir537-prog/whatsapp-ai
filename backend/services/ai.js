@@ -22,12 +22,13 @@ async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, s
 // Render logs 2026-12-18: gemini-2.5-flash "no longer available to new
 // users" aur Groq free RPD limit (100/100) khatam. Stale Gemini model env
 // mein ho to ignore karke naya model use karo, bilkul voice-model fix ki
-// tarah. Sirf gemini-3 ya us se naya explicit model qabool hai.
-const GEMINI_MODEL = 'gemini-3.0-flash-lite';
+// tarah. gemini-3.0-flash-lite v1beta par not-found hai (2026-12-18 logs),
+// sahi ID gemini-3.1-flash-lite hai. Sirf gemini-3.1 ya naya qabool hai.
+const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 function resolveGeminiModel(raw) {
   const m = String(raw || '').trim().replace(/^models\//, '');
   const ver = m.match(/^gemini-(\d+(?:\.\d+)?)/i);
-  if (ver && Number(ver[1]) >= 3) return m;
+  if (ver && Number(ver[1]) >= 3.1) return m;
   return GEMINI_MODEL;
 }
 
