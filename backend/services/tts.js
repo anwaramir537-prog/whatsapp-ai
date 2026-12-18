@@ -114,21 +114,32 @@ function isUrduCapableModel(model) {
 }
 
 function resolveElevenLabsModel(env = process.env) {
-  return String(env.ELEVENLABS_TTS_MODEL || '').trim() || ELEVENLABS_DEFAULT_MODEL;
+  const envModel = String(env.ELEVENLABS_TTS_MODEL || '').trim();
+  if (!envModel) return ELEVENLABS_DEFAULT_MODEL;
+  // Deep check 2026-12-18 (Nasir: clone sounds human on ElevenLabs site,
+  // bot-like/wrong words on WhatsApp): Render had ELEVENLABS_TTS_MODEL=
+  // eleven_turbo_v2_5 from an earlier setup. Turbo/Flash models do not
+  // support Urdu, so the env override silently defeated the eleven_v3
+  // default and Urdu text was read with wrong phonetics. Only honour an
+  // env model that can actually speak Urdu (v3/v4); ignore the rest.
+  if (isUrduCapableModel(envModel)) return envModel;
+  console.warn('Ignoring ELEVENLABS_TTS_MODEL (no Urdu support):', envModel, '-> using', ELEVENLABS_DEFAULT_MODEL);
+  return ELEVENLABS_DEFAULT_MODEL;
 }
 
 // Voice settings per model family (ElevenLabs docs 2026-12-17):
-// - v3: stability (0 Creative / 0.5 Natural / 1 Robust) + speed;
-//   similarity_boost/style/use_speaker_boost are ignored — omit them.
+// - v3: stability 0.5 Natural + similarity_boost 0.75 + style 0 (docs
+//   starting point, matches website defaults) + speed. Speaker boost is
+//   not available on v3.
 // - v4: stability + similarity_boost only; no speed/style.
 // - multilingual v2 (fallback): full settings incl. speed.
-// Speed default 1.12 (Nasir: voice too slow), env ELEVENLABS_TTS_SPEED,
-// clamped 0.9-1.2.
+// Speed default 1.0 natural (2026-12-18: 1.12 sounded bot-like/fast;
+// ElevenLabs website default is 1.0). Env ELEVENLABS_TTS_SPEED, clamp 0.9-1.2.
 function buildVoiceSettings(env = process.env, model = resolveElevenLabsModel(env)) {
   let speed = parseFloat(env.ELEVENLABS_TTS_SPEED);
-  if (!Number.isFinite(speed)) speed = 1.12;
+  if (!Number.isFinite(speed)) speed = 1.0;
   speed = Math.min(1.2, Math.max(0.9, speed));
-  if (/^eleven_v3(_|$)/.test(model)) return { stability: 0.5, speed };
+  if (/^eleven_v3(_|$)/.test(model)) return { stability: 0.5, similarity_boost: 0.75, style: 0, speed };
   if (/^eleven_v4(_|$)/.test(model)) return { stability: 0.5, similarity_boost: 0.8 };
   return { stability: 0.42, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed };
 }
@@ -148,11 +159,16 @@ function elevenLabsModelAttempts(env = process.env) {
   return primary === ELEVENLABS_FALLBACK_MODEL ? [primary] : [primary, ELEVENLABS_FALLBACK_MODEL];
 }
 
-async function synthesizeWithElevenLabsModel(text, model) {
+// WhatsApp voice notes are opus; 64kbps sounded thin/bot-like vs the
+// ElevenLabs website preview (mp3 128kbps). Ask for opus 128kbps first,
+// fall back to 64kbps if the plan rejects the higher format.
+const ELEVENLABS_OUTPUT_FORMATS = ['opus_48000_128', 'opus_48000_64'];
+
+async function synthesizeWithElevenLabsModel(text, model, outputFormat = ELEVENLABS_OUTPUT_FORMATS[0]) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) throw new Error('ELEVENLABS_API_KEY missing');
   const voiceId = process.env.ELEVENLABS_VOICE_ID || ELEVENLABS_DEFAULT_VOICE;
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=opus_48000_64`;
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=${outputFormat}`;
   const r = await fetch(url, {
     method: 'POST',
     headers: {
@@ -176,13 +192,15 @@ async function synthesizeWithElevenLabs(text) {
   const attempts = elevenLabsModelAttempts();
   let lastErr;
   for (const model of attempts) {
-    try {
-      const audio = await synthesizeWithElevenLabsModel(text, model);
-      console.log('ElevenLabs TTS model used:', model);
-      return audio;
-    } catch (e) {
-      lastErr = e;
-      console.warn('ElevenLabs TTS model failed:', model, e?.message || e);
+    for (const format of ELEVENLABS_OUTPUT_FORMATS) {
+      try {
+        const audio = await synthesizeWithElevenLabsModel(text, model, format);
+        console.log('ElevenLabs TTS model used:', model, format);
+        return audio;
+      } catch (e) {
+        lastErr = e;
+        console.warn('ElevenLabs TTS failed:', model, format, e?.message || e);
+      }
     }
   }
   throw lastErr;
@@ -232,4 +250,4 @@ async function synthesizeTTSAudio(text, opts = {}) {
   return synthesizeWithOpenAI(input);
 }
 
-module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel };
+module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel, ELEVENLABS_OUTPUT_FORMATS };
