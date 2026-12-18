@@ -4,7 +4,8 @@ const Chat = require('../models/Chat');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const { matchProductScored } = require('../utils/productMatch');
-const { isBotEcho } = require('./orderAgent');
+const { isBotEcho, extractQuantity } = require('./orderAgent');
+const { rememberProduct } = require('./productContext');
 
 const HANDOVER = /\b(insan se baat|human|owner se baat|malik se baat|agent se baat|call karein|call karo|banday se baat|real person)\b/i;
 const RESUME_BOT = /\b(bot se baat|ai se baat|bot on|ai on)\b/i;
@@ -57,6 +58,18 @@ async function handleCustomerCare({ userId, contactId, text }) {
     return { reply: `Aap ke order${num} (${order.product}${order.quantity > 1 ? ` x ${order.quantity}` : ''}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
   }
 
+  // Active order chal raha ho to product-search beech mein na aye —
+  // warna bot price dobara bata kar order bhool jata hai (2026-12-18
+  // loop: black suit -> price -> order karna hai -> price -> ...).
+  // Order flow hi us message ko sambhale ga.
+  const orderActive = chat?.orderState?.step &&
+    !['done', 'escalated'].includes(chat.orderState.step);
+  if (orderActive) return null;
+  // Ambiguity clarification ka jawab ("Kale Suit") product-search
+  // nahi khaye ga — orderFlow usay chosen product bana kar order
+  // aage barhaye ga, warna price-loop ban jata hai (2026-12-18 E2E sim).
+  if (chat?.productContext?.awaitingClarification) return null;
+
   const products = await Product.find({ userId }).limit(500).lean();
   if (products.length) {
     if (CATALOG.test(text)) {
@@ -74,6 +87,17 @@ async function handleCustomerCare({ userId, contactId, text }) {
         ? `Ji haan, ${best.name} available hai${best.stock <= 5 ? `, sirf ${best.stock} piece baqi hain` : ''}.`
         : `Maazrat, ${best.name} ka stock filhal khatam hai.`;
       const priceLine = best.price ? ` Is ki price Rs. ${best.price} hai.` : '';
+      // Recognized product conversation context mein save karo taake
+      // agla "order karna hai" isi product ka order bane. Context
+      // isi customer (userId+contactId) ke Chat document mein hai.
+      try {
+        const explicitChange = /\b(actually|asal mein|woh nahi|us ki jagah|iski jagah|change kar|badal)\b/i.test(text);
+        const productContext = rememberProduct(chat?.productContext || null, best, {
+          explicitChange,
+          quantity: extractQuantity(text),
+        });
+        await Chat.updateOne({ userId, contactId }, { $set: { productContext } }, { upsert: true });
+      } catch {}
       return { reply: `${stockLine}${priceLine} Order karne ke liye "order karna hai" likh dein.` };
     }
   }

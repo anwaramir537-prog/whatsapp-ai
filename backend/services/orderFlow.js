@@ -15,8 +15,12 @@ function isOrderIntent(text) {
   return parseOrderIntent(text).intent;
 }
 
-async function setState(userId, contactId, orderState) {
-  await Chat.updateOne({ userId, contactId }, { $set: { orderState } }, { upsert: true });
+async function setState(userId, contactId, orderState, productContext) {
+  const $set = { orderState };
+  // undefined = context waisa hi rakho; null = saaf karo (order
+  // complete/cancel); object = naya context save karo.
+  if (productContext !== undefined) $set.productContext = productContext;
+  await Chat.updateOne({ userId, contactId }, { $set }, { upsert: true });
 }
 
 async function recordEscalation(userId, contactId, reason) {
@@ -50,7 +54,7 @@ async function handleOrderFlow({ userId, contactId, text }) {
     products = []; // khaali list -> orderAgent escalate karega, summary/order kabhi nahi
   }
 
-  const result = transition(state, text, { products });
+  const result = transition(state, text, { products, productContext: chat?.productContext || null });
   if (!result) return null;
 
   if (result.action === 'save_order') {
@@ -74,28 +78,28 @@ async function handleOrderFlow({ userId, contactId, text }) {
         status: { $in: ['new', 'confirmed'] }, createdAt: { $gte: since },
       }).lean();
       if (existing) {
-        await setState(userId, contactId, { step: 'done', lastOrderNumber: existing.orderNumber, updatedAt: new Date() });
+        await setState(userId, contactId, { step: 'done', lastOrderNumber: existing.orderNumber, updatedAt: new Date() }, null);
         return { reply: `Ji, aap ka order pehle hi confirm hai. Order number: ${existing.orderNumber}. Hamari team jald rabta karegi. Shukriya!`, order: existing, duplicate: true };
       }
       order = await Order.create({ userId, contactId, ...orderData });
     }
-    await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
+    await setState(userId, contactId, { ...result.state, updatedAt: new Date() }, result.productContext);
     return { reply: result.reply, order };
   }
 
   if (result.action === 'park_order') {
     // Number/naam/address na mila: pending_contact park, seller alert.
     if (state && state.parkedOrderId) {
-      await setState(userId, contactId, { ...result.state, parkedOrderId: state.parkedOrderId, updatedAt: new Date() });
+      await setState(userId, contactId, { ...result.state, parkedOrderId: state.parkedOrderId, updatedAt: new Date() }, result.productContext);
       return { reply: result.reply, escalate: result.escalateReason };
     }
     const parked = await Order.create({ userId, contactId, ...result.order });
-    await setState(userId, contactId, { ...result.state, parkedOrderId: String(parked._id), updatedAt: new Date() });
+    await setState(userId, contactId, { ...result.state, parkedOrderId: String(parked._id), updatedAt: new Date() }, result.productContext);
     await recordEscalation(userId, contactId, result.escalateReason);
     return { reply: result.reply, escalate: result.escalateReason };
   }
 
-  await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
+  await setState(userId, contactId, { ...result.state, updatedAt: new Date() }, result.productContext);
 
   if (result.action === 'escalate') {
     await recordEscalation(userId, contactId, result.escalateReason);
