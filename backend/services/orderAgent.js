@@ -12,6 +12,7 @@
 // - Incomplete details are re-asked, never guessed.
 
 const { matchProduct } = require('../utils/productMatch');
+const { rememberProduct, resolveContextProduct, resolveCandidates } = require('./productContext');
 
 const QTY_WORDS = {
   ek: 1, aik: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4,
@@ -25,6 +26,12 @@ const CANCEL = /\b(cancel|rehne dein|rehne do|nahi chahiye|nahin chahiye|band ka
 const YES = /^(haan|han|ji|yes|theek|theek hai|ok|okay|confirm|bilkul|sahi hai|g)\b/i;
 const NO = /^(nahi|nahin|no|galat|ghalat)\b/i;
 const STATUS_QUERY = /\b(mera order|order status|order kahan|parcel kahan|delivery kab|order kab|tracking)\b/i;
+// Product context ke follow-ups: ye jumlay akelay product nahi hain,
+// pichli baat ke context mein samjhe jate hain (2026-12-18 bug:
+// "order karna hai" ko bot ne product ka naam samajh liya tha).
+const FOLLOWUP_ORDER = /\b(order karna hai|order kar dein|order kar do|order karo|book kar dein|book kar do|book karo|booking kar|haan chahiye|han chahiye|yehi chahiye|yeh wala chahiye|ye wala|yehi wala|theek hai bhej dein|bhej dein|mangwa dein)\b/i;
+const EXPLICIT_CHANGE = /\b(actually|asal mein|nahi woh nahi|woh nahi|us ki jagah|iski jagah|change kar|badal|dusra chahiye|doosra chahiye)\b/i;
+const QUANTITY_ONLY = /^\s*(quantity|qty|adad)?\s*[:\-]?\s*(\d{1,2}|ek|aik|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|dus|das)\s*(piece|pieces|adad)?\s*$/i;
 
 // Bot ki apni bheji hui summary/confirmation customer forward/paste kar
 // de to woh NAYA order nahi hai (2026-12-18 bug ki jad).
@@ -273,12 +280,48 @@ function orderKey(o) {
   return [o.product, o.quantity, o.customerName || o.name, o.phone, o.address].join('|').toLowerCase();
 }
 
+// Context product se order shuru karo. Price/stock seller ki list se
+// dobara liye jate hain (applyProduct), context se kabhi nahi.
+function startFromContext(context, products, { quantity = null, address = '', now = Date.now() } = {}) {
+  const matched = resolveContextProduct(context, products, now);
+  if (!matched) return null;
+  const next = blankState();
+  const r = applyProduct(next, matched.name, products);
+  if (r.outOfStock) {
+    next.product = ''; next.unitPrice = null; next.productId = null; next.step = 'product';
+    return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. Aap koi aur cheez order karna chahenge? Product ka naam likh dein.`, action: null, productContext: rememberProduct(context, matched, { now }) };
+  }
+  if (quantity) next.quantity = quantity;
+  else if (context.quantity) next.quantity = context.quantity;
+  if (address) next.address = address;
+  next.step = nextMissing(next);
+  const intro = `Bohat shukriya! "${next.product}"${next.quantity ? ` x ${next.quantity}` : ''} note kar liya. `;
+  return {
+    state: next,
+    reply: next.step === 'confirm' ? confirmText(next) : intro + askFor(next.step, next),
+    action: null,
+    productContext: rememberProduct(context, matched, { quantity: next.quantity, now }),
+  };
+}
+
+function ambiguousReply(candidates) {
+  const names = candidates.map((p) => p.name);
+  return {
+    state: null,
+    reply: `Ji, aap ne ${names.join(' aur ')} dono ki baat ki thi. Konsa order karna hai? Product ka naam likh dein.`,
+    action: null,
+    awaitingClarification: true,
+  };
+}
+
 // Pure state machine. state=null means no active order.
 // Returns { state, reply, action, order?, escalateReason? } or null when
 // this message is not order-related (let FAQ/smart reply handle it).
-function transition(state, text, { products = [] } = {}) {
+function transition(state, text, { products = [], productContext = null, now = Date.now() } = {}) {
   const clean = String(text || '').trim();
   const active = state && state.step && state.step !== 'done' && state.step !== 'escalated';
+  const contextProduct = resolveContextProduct(productContext, products, now);
+  const candidates = resolveCandidates(productContext, products, now);
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
   // confirm ke baad dobara "haan"/summary par order dobara confirm
@@ -311,6 +354,54 @@ function transition(state, text, { products = [] } = {}) {
 
   if (!active) {
     const parsed = parseOrderIntent(clean);
+    const explicitChange = EXPLICIT_CHANGE.test(clean);
+    const hintProduct = parsed.productHint ? matchProduct(parsed.productHint, products) : null;
+
+    // Clarification ka jawab: sirf product ka naam, koi order lafz nahi.
+    if (contextProduct && productContext.awaitingClarification) {
+      const chosen = matchProduct(clean, products);
+      if (chosen && candidates.some((p) => p.name === chosen.name)) {
+        const ctx = rememberProduct(null, chosen, { explicitChange: true, now });
+        return startFromContext(ctx, products, { quantity: parsed.quantity, now });
+      }
+    }
+
+    // Naya product wazeh tor par mention ho to context update hota hai
+    // ("actually white suit chahiye" / "2 white suit bhej do").
+    if (hintProduct && (parsed.intent || explicitChange || WANT_WORDS.test(clean))) {
+      const next = blankState();
+      if (parsed.quantity) next.quantity = parsed.quantity;
+      const r = applyProduct(next, parsed.productHint, products);
+      const ctx = rememberProduct(productContext, hintProduct, { explicitChange, quantity: parsed.quantity, now });
+      if (r.outOfStock) {
+        next.product = ''; next.unitPrice = null; next.productId = null;
+        next.step = 'product';
+        return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. Aap koi aur cheez order karna chahenge? Product ka naam likh dein.`, action: null, productContext: ctx };
+      }
+      next.step = nextMissing(next);
+      const intro = `Bohat shukriya! "${next.product}"${next.quantity ? ` x ${next.quantity}` : ''} note kar liya. `;
+      return { state: next, reply: intro + askFor(next.step, next), action: null, productContext: ctx };
+    }
+
+    // Context follow-ups: "order karna hai" / "book kar dein" /
+    // "haan chahiye" / "quantity 2" / seedha address. Ye kabhi naya
+    // product nahi bante — pichla recognized product hi order hota hai.
+    if (contextProduct) {
+      const qtyOnly = QUANTITY_ONLY.test(clean) ? extractQuantity(clean) : null;
+      const isFollowup = FOLLOWUP_ORDER.test(clean) || qtyOnly !== null || isSaneAddress(clean);
+      if (isFollowup) {
+        if (candidates.length >= 2 && !hintProduct) {
+          const amb = ambiguousReply(candidates);
+          return { ...amb, productContext: { ...productContext, awaitingClarification: true } };
+        }
+        return startFromContext(productContext, products, {
+          quantity: qtyOnly || parsed.quantity,
+          address: isSaneAddress(clean) ? clean : '',
+          now,
+        });
+      }
+    }
+
     if (!parsed.intent) return null;
     const next = blankState();
     if (parsed.quantity) next.quantity = parsed.quantity;
@@ -331,7 +422,7 @@ function transition(state, text, { products = [] } = {}) {
   }
 
   if (CANCEL.test(clean)) {
-    return { state: { step: 'done' }, reply: 'Theek hai, order cancel kar diya hai. Jab bhi zaroorat ho, hum hazir hain. Shukriya!', action: 'cancel' };
+    return { state: { step: 'done' }, reply: 'Theek hai, order cancel kar diya hai. Jab bhi zaroorat ho, hum hazir hain. Shukriya!', action: 'cancel', productContext: null };
   }
 
   const next = { ...blankState(), ...state };
@@ -346,6 +437,43 @@ function transition(state, text, { products = [] } = {}) {
     if (!matched || matched.name !== next.product) {
       return unmatchedProduct(next, next.product, products);
     }
+  }
+
+  // Order ke beech product change: "actually white suit chahiye" —
+  // product badal jata hai, customer ki maloomat (naam/address/phone)
+  // wohi rehti hai, mix nahi hoti.
+  if (EXPLICIT_CHANGE.test(clean) && next.step !== 'confirm') {
+    const parsedChange = parseOrderIntent(clean);
+    const changed = parsedChange.productHint ? matchProduct(parsedChange.productHint, products) : null;
+    if (changed && changed.name !== next.product) {
+      const keep = { quantity: parsedChange.quantity || next.quantity, name: next.name, address: next.address, phone: next.phone };
+      const r = applyProduct(next, changed.name, products);
+      if (r.outOfStock) {
+        return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. "${keep && next.product}" hi rakhoon ya koi aur cheez chahiye?`, action: null };
+      }
+      Object.assign(next, keep);
+      next.productAttempts = 0;
+      next.step = nextMissing(next);
+      return {
+        state: next,
+        reply: next.step === 'confirm' ? confirmText(next) : `Theek hai, "${next.product}" kar diya. ` + askFor(next.step, next),
+        action: null,
+        productContext: rememberProduct(null, changed, { explicitChange: true, quantity: next.quantity, now }),
+      };
+    }
+  }
+
+  // Purani state step='product' par atki ho aur customer sirf
+  // "order karna hai" bole to woh product ka naam nahi hai — context
+  // wala product hi liya jata hai (2026-12-18 live loop ki jad).
+  if (next.step === 'product' && !next.product && contextProduct &&
+      (FOLLOWUP_ORDER.test(clean) || QUANTITY_ONLY.test(clean))) {
+    if (candidates.length >= 2) {
+      const amb = ambiguousReply(candidates);
+      return { ...amb, state: next, productContext: { ...productContext, awaitingClarification: true } };
+    }
+    const qty = extractQuantity(clean);
+    return startFromContext(productContext, products, { quantity: qty || next.quantity, now });
   }
 
   // Parked order (number na milne par seller ko alert gaya tha): customer
@@ -449,6 +577,7 @@ function transition(state, text, { products = [] } = {}) {
         reply: `Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: ${order.orderNumber}. Hamari team jald hi aap se rabta karke delivery ki tafseel bata degi. Shukriya!`,
         action: 'save_order',
         order,
+        productContext: null, // order complete — context khatam
       };
     }
     if (NO.test(clean)) {

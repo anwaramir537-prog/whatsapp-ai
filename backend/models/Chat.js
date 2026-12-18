@@ -8,6 +8,7 @@ const chatSchema = new mongoose.Schema(
     lastHookDate: { type: String, default: null }, // YYYY-MM-DD (PKT) of last welcome hook
     welcomeVoiceSentAt: { type: Date, default: null }, // one-time welcome voice note claim
     orderState: { type: Object, default: null }, // order booking step-by-step state
+    productContext: { type: Object, default: null }, // last recognized product (per customer, DB-backed, 24h expiry)
     lastAlertAt: { type: Date, default: null },
     followUpSentAt: { type: Date, default: null },
     humanHandoverUntil: { type: Date, default: null },
