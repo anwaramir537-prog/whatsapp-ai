@@ -79,20 +79,76 @@ test('stock khatam ho to sach batata hai, order nahi leta', () => {
   assert.equal(r.action, null);
 });
 
-test('list mein na ho to price invent nahi karta', () => {
+test('list mein na ho to order nahi banta, clarification milti hai (2026-12-18)', () => {
   let r = transition(null, 'order karna hai', { products: PRODUCTS });
   assert.equal(r.state.step, 'product');
   r = transition(r.state, 'neeli topi', { products: PRODUCTS });
-  assert.equal(r.state.step, 'quantity');
-  r = transition(r.state, '3', { products: PRODUCTS });
-  r = transition(r.state, 'Sara Khan', { products: PRODUCTS });
-  r = transition(r.state, 'Flat 4, Block B, Karachi', { products: PRODUCTS });
-  r = transition(r.state, '03211234567', { products: PRODUCTS });
-  assert.equal(r.state.step, 'confirm');
-  assert.doesNotMatch(r.reply, /Rs\./); // koi banayi hui price nahi
+  assert.equal(r.state.step, 'product');
+  assert.equal(r.state.product, '');
+  assert.match(r.reply, /list mein nahi mila/);
+  assert.match(r.reply, /Kaala Suit/);
+  // Doosri dafa bhi garbage -> seller escalate, order phir bhi nahi.
+  r = transition(r.state, 'stars pe bhejo number', { products: PRODUCTS });
+  assert.equal(r.action, 'escalate');
+  assert.equal(r.state.step, 'escalated');
+  assert.equal(r.order, undefined);
+});
+
+test('seller ki product list khaali ho to escalate, invent nahi', () => {
+  const r = transition(null, '2 kaale suit bhej do', { products: [] });
+  assert.equal(r.action, 'escalate');
+  assert.equal(r.order, undefined);
+});
+
+test('garbage naam/address reject, 2 koshishon par park + alert (WA-524005 bug)', () => {
+  let r = transition(null, '1 kaala suit bhej do', { products: PRODUCTS });
+  assert.equal(r.state.step, 'name');
+  r = transition(r.state, 'nargis baby record airport', { products: PRODUCTS });
+  assert.equal(r.state.step, 'name');
+  assert.equal(r.state.name, '');
+  r = transition(r.state, 'Shukriya message ke liye confirm kar dein', { products: PRODUCTS });
+  assert.equal(r.action, 'park_order');
+  assert.equal(r.state.step, 'pending_contact');
+  assert.match(r.escalateReason, /naam/);
+  // Park ke baad sahi naam aye to flow wahin se aage.
+  r = transition(r.state, 'Nargis Bibi', { products: PRODUCTS });
+  assert.equal(r.state.step, 'address');
+  r = transition(r.state, 'Shukriya message ke liye yeh baat confirm kar ke jaldi jawab deta hoon', { products: PRODUCTS });
+  assert.equal(r.state.step, 'address');
+  assert.equal(r.state.address, '');
+  r = transition(r.state, 'House 5, Gali 2, Multan', { products: PRODUCTS });
+  assert.equal(r.state.step, 'phone');
+});
+
+test('forwarded bot summary naya order nahi banti', () => {
+  const summary = 'Order ki tafseel ye hai:\nProduct: stars pe bhejo number\nQuantity: 1\nNaam: nargis baby record airport\nAddress: Shukriya message ke liye\nPhone: 03455101283\n\nKya ye theek hai? Confirm karne ke liye "haan" likh dein';
+  assert.equal(transition(null, summary, { products: PRODUCTS }), null);
+  const confirmMsg = 'Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: WA-524005. Hamari team jald hi aap se rabta karegi.';
+  assert.equal(transition(null, confirmMsg, { products: PRODUCTS }), null);
+});
+
+test('idempotency: confirm ke baad dobara haan/summary par naya order nahi', () => {
+  let r = transition(null, '1 kaala suit bhej do', { products: PRODUCTS });
+  r = transition(r.state, 'Ali Raza', { products: PRODUCTS });
+  r = transition(r.state, 'House 12, Gali 3, Lahore', { products: PRODUCTS });
+  r = transition(r.state, '03001234567', { products: PRODUCTS });
   r = transition(r.state, 'haan', { products: PRODUCTS });
-  assert.equal(r.order.total, null);
-  assert.equal(r.order.unitPrice, null);
+  assert.equal(r.action, 'save_order');
+  const done = r.state;
+  const again = transition(done, 'haan', { products: PRODUCTS });
+  assert.equal(again.action, null);
+  assert.match(again.reply, /pehle hi confirm/);
+  assert.match(again.reply, new RegExp(done.lastOrderNumber));
+  const echo = transition(done, 'Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: WA-524005.', { products: PRODUCTS });
+  assert.equal(echo.action, null);
+  assert.doesNotMatch(echo.reply, /naam likh|address likh/);
+});
+
+test('confirm par garbage state dobara validate hoti hai', () => {
+  const garbage = { step: 'confirm', product: 'stars pe bhejo number', quantity: 1, name: 'nargis baby record airport', address: 'Shukriya message ke liye confirm kar ke jawab deta hoon', phone: '03455101283', unitPrice: null };
+  const r = transition(garbage, 'haan', { products: PRODUCTS });
+  assert.notEqual(r.action, 'save_order');
+  assert.equal(r.order, undefined);
 });
 
 test('cancel aur confirm par "nahi" dobara shuru karta hai', () => {

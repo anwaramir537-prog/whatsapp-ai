@@ -65,6 +65,18 @@ async function handleOrderFlow({ userId, contactId, text }) {
       ).lean();
       if (!order) order = await Order.create({ userId, contactId, ...orderData });
     } else {
+      // Idempotency (2026-12-18): wohi customer + wohi tafseel dobara
+      // confirm ho to naya order/number nahi, purana hi wapas.
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const existing = await Order.findOne({
+        userId, contactId, product: orderData.product, quantity: orderData.quantity,
+        phone: orderData.phone, customerName: orderData.customerName, address: orderData.address,
+        status: { $in: ['new', 'confirmed'] }, createdAt: { $gte: since },
+      }).lean();
+      if (existing) {
+        await setState(userId, contactId, { step: 'done', lastOrderNumber: existing.orderNumber, updatedAt: new Date() });
+        return { reply: `Ji, aap ka order pehle hi confirm hai. Order number: ${existing.orderNumber}. Hamari team jald rabta karegi. Shukriya!`, order: existing, duplicate: true };
+      }
       order = await Order.create({ userId, contactId, ...orderData });
     }
     await setState(userId, contactId, { ...result.state, updatedAt: new Date() });
@@ -72,7 +84,11 @@ async function handleOrderFlow({ userId, contactId, text }) {
   }
 
   if (result.action === 'park_order') {
-    // Number na mila: order pending_contact park, seller alert, loop khatam.
+    // Number/naam/address na mila: pending_contact park, seller alert.
+    if (state && state.parkedOrderId) {
+      await setState(userId, contactId, { ...result.state, parkedOrderId: state.parkedOrderId, updatedAt: new Date() });
+      return { reply: result.reply, escalate: result.escalateReason };
+    }
     const parked = await Order.create({ userId, contactId, ...result.order });
     await setState(userId, contactId, { ...result.state, parkedOrderId: String(parked._id), updatedAt: new Date() });
     await recordEscalation(userId, contactId, result.escalateReason);
