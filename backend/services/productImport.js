@@ -4,6 +4,10 @@ const zlib = require('zlib');
 
 const MAX_ROWS = 1000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024; // total expanded XLSX cap (zip-bomb guard)
+const MAX_ENTRY_BYTES = 5 * 1024 * 1024; // per-entry expanded cap
+const MAX_COMPRESSION_RATIO = 100;
+const MAX_ZIP_ENTRIES = 100;
 const TEMPLATE_COLUMNS = ['Product Name', 'Price', 'Description', 'Category', 'Stock', 'Product Image URL'];
 const TEMPLATE_CSV = TEMPLATE_COLUMNS.join(',') + '\n' +
   'Kale Suit,2500,"Cotton suit, black colour",Kapray,10,https://example.com/kale-suit.jpg\n' +
@@ -56,12 +60,20 @@ function unzipEntries(buffer) {
   }
   if (eocd < 0) throw new Error('invalid xlsx file');
   const count = buffer.readUInt16LE(eocd + 10);
+  if (count > MAX_ZIP_ENTRIES) throw new Error('xlsx file mein bohat zyada entries hain');
   let off = buffer.readUInt32LE(eocd + 16);
   const entries = {};
+  let totalUncompressed = 0;
   for (let n = 0; n < count; n++) {
-    if (buffer.readUInt32LE(off) !== 0x02014b50) break;
+    if (off + 46 > buffer.length || buffer.readUInt32LE(off) !== 0x02014b50) break;
     const method = buffer.readUInt16LE(off + 10);
     const compSize = buffer.readUInt32LE(off + 20);
+    const uncompSize = buffer.readUInt32LE(off + 24);
+    // Zip-bomb guards: reject on declared sizes BEFORE inflating anything.
+    if (uncompSize > MAX_ENTRY_BYTES) throw new Error('xlsx entry bohat bari hai (expanded size limit)');
+    totalUncompressed += uncompSize;
+    if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) throw new Error('xlsx expanded size limit se zyada hai');
+    if (compSize > 0 && uncompSize / compSize > MAX_COMPRESSION_RATIO) throw new Error('xlsx compression ratio bohat zyada hai');
     const nameLen = buffer.readUInt16LE(off + 28);
     const extraLen = buffer.readUInt16LE(off + 30);
     const commentLen = buffer.readUInt16LE(off + 32);
@@ -72,7 +84,8 @@ function unzipEntries(buffer) {
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
     const comp = buffer.subarray(dataStart, dataStart + compSize);
     if (method === 0) entries[name] = Buffer.from(comp);
-    else if (method === 8) entries[name] = zlib.inflateRawSync(comp);
+    else if (method === 8) entries[name] = zlib.inflateRawSync(comp, { maxOutputLength: MAX_ENTRY_BYTES });
+    if (entries[name] && entries[name].length > MAX_ENTRY_BYTES) throw new Error('xlsx entry bohat bari hai (expanded size limit)');
     off += 46 + nameLen + extraLen + commentLen;
   }
   return entries;
@@ -208,6 +221,6 @@ function parseProductFile(buffer, filename) {
 }
 
 module.exports = {
-  MAX_ROWS, MAX_FILE_BYTES, TEMPLATE_COLUMNS, TEMPLATE_CSV,
+  MAX_ROWS, MAX_FILE_BYTES, MAX_UNCOMPRESSED_BYTES, MAX_ENTRY_BYTES, MAX_COMPRESSION_RATIO, TEMPLATE_COLUMNS, TEMPLATE_CSV,
   normalizeName, parseCSVRows, parseXLSXRows, parseProductFile, validateProductRows,
 };
