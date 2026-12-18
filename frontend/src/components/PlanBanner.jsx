@@ -20,6 +20,8 @@ export default function PlanBanner() {
   const [myPayments, setMyPayments] = useState([])
   const [adminPayments, setAdminPayments] = useState([])
   const [payImages, setPayImages] = useState({})
+  const [uploading, setUploading] = useState(false)
+  const [deciding, setDeciding] = useState('') // `${id}:${decision}` while waiting
 
   const loadMe = async () => {
     try { const { data } = await api.get('/auth/me'); setMe(data.user) } catch {}
@@ -38,7 +40,9 @@ export default function PlanBanner() {
   useEffect(() => { if (me && !me.isAdmin) loadMyPayments() }, [me])
 
   const uploadPayment = async () => {
+    if (uploading) return // double-click guard: one upload at a time
     if (!payFile) { setPayMsg('Pehle payment screenshot select karein.'); return }
+    setUploading(true); setPayMsg('Screenshot bhej raha hai, intezaar karein…')
     try {
       const form = new FormData()
       form.append('file', payFile)
@@ -52,14 +56,18 @@ export default function PlanBanner() {
       setPayFile(null); setPayTxn('')
       await loadMyPayments()
     } catch (e) { setPayMsg(e?.response?.data?.error || 'Upload fail ho gaya, dobara try karein.') }
+    finally { setUploading(false) }
   }
 
   const decidePayment = async (id, decision) => {
+    if (deciding) return // double-click guard: Confirm twice must not add 60 days
+    setDeciding(`${id}:${decision}`)
     try {
       await api.post(`/admin/subscription-payments/${id}/${decision}`)
       setAdminMsg(decision === 'confirm' ? 'Payment confirm — seller 30 din ke liye active ho gaya.' : 'Payment reject kar di gayi.')
       await loadAdminPayments(); await loadUsers()
     } catch { setAdminMsg('Action fail ho gaya.') }
+    finally { setDeciding('') }
   }
 
   const viewPaymentImage = async (id) => {
@@ -89,7 +97,7 @@ export default function PlanBanner() {
       <div className="text-xs text-gray-600">Payment ke baad screenshot yahin upload karein — ye aap ke account ke saath record ho jayega. Confirm hote hi account 30 din ke liye activate ho jayega.</div>
       <div className="space-y-2 border rounded p-2 bg-gray-50">
         <div className="text-sm font-medium">Payment screenshot upload karein</div>
-        <input type="file" accept="image/*" onChange={e => setPayFile(e.target.files?.[0] || null)} className="text-sm w-full" />
+        <input type="file" accept="image/*" disabled={uploading} onChange={e => setPayFile(e.target.files?.[0] || null)} className="text-sm w-full" />
         <div className="flex gap-2 flex-wrap">
           <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="Amount (Rs.)" className="border rounded px-2 py-1 text-sm w-32" />
           <select value={payMethod} onChange={e => setPayMethod(e.target.value)} className="border rounded px-2 py-1 text-sm">
@@ -99,7 +107,9 @@ export default function PlanBanner() {
           </select>
           <input value={payTxn} onChange={e => setPayTxn(e.target.value)} placeholder="Transaction ID (optional)" className="border rounded px-2 py-1 text-sm flex-1 min-w-40" />
         </div>
-        <button onClick={uploadPayment} className="px-3 py-1.5 bg-green-600 text-white text-sm rounded">Screenshot Bhejein</button>
+        <button onClick={uploadPayment} disabled={uploading} aria-busy={uploading} className="px-3 py-1.5 bg-green-600 hover:bg-green-500 active:bg-green-700 text-white text-sm rounded">
+          {uploading ? <><span className="btn-spinner" />Bhej raha hai…</> : 'Screenshot Bhejein'}
+        </button>
         {payMsg && <div className="text-xs text-gray-700">{payMsg}</div>}
         {myPayments.length > 0 && (
           <div className="space-y-1">
@@ -145,8 +155,8 @@ export default function PlanBanner() {
                     <span className="text-xs text-gray-500"> · Rs.{p.amountClaimed ?? '—'} · {p.method}{p.transactionId ? ` · Txn ${p.transactionId}` : ''} · {new Date(p.createdAt).toLocaleString()} · <b>{p.status}</b></span>
                   </div>
                   <button onClick={() => viewPaymentImage(p.id)} className="px-2 py-1 text-xs bg-gray-600 text-white rounded">Screenshot Dekhein</button>
-                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'confirm')} className="px-2 py-1 text-xs bg-green-600 text-white rounded">Confirm — 30 din</button>}
-                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'reject')} className="px-2 py-1 text-xs bg-red-600 text-white rounded">Reject</button>}
+                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'confirm')} disabled={!!deciding} aria-busy={deciding === `${p.id}:confirm`} className="px-2 py-1 text-xs bg-green-600 hover:bg-green-500 active:bg-green-700 text-white rounded">{deciding === `${p.id}:confirm` ? <><span className="btn-spinner" />Confirm ho raha hai…</> : 'Confirm — 30 din'}</button>}
+                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'reject')} disabled={!!deciding} aria-busy={deciding === `${p.id}:reject`} className="px-2 py-1 text-xs bg-red-600 hover:bg-red-500 active:bg-red-700 text-white rounded">{deciding === `${p.id}:reject` ? <><span className="btn-spinner" />Reject ho raha hai…</> : 'Reject'}</button>}
                 </div>
                 {p.warning && <div className="text-xs text-amber-700">⚠️ {p.warning}</div>}
                 {payImages[p.id] && <img src={payImages[p.id]} alt="Payment screenshot" className="max-w-full rounded border" />}
