@@ -65,6 +65,10 @@ async function handleCustomerCare({ userId, contactId, text }) {
   const orderActive = chat?.orderState?.step &&
     !['done', 'escalated'].includes(chat.orderState.step);
   if (orderActive) return null;
+  // Ambiguity clarification ka jawab ("Kale Suit") product-search
+  // nahi khaye ga — orderFlow usay chosen product bana kar order
+  // aage barhaye ga, warna price-loop ban jata hai (2026-12-18 E2E sim).
+  if (chat?.productContext?.awaitingClarification) return null;
 
   const products = await Product.find({ userId }).limit(500).lean();
   if (products.length) {
