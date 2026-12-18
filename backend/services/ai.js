@@ -19,6 +19,18 @@ async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, s
   throw new Error('no provider available');
 }
 
+// Render logs 2026-12-18: gemini-2.5-flash "no longer available to new
+// users" aur Groq free RPD limit (100/100) khatam. Stale Gemini model env
+// mein ho to ignore karke naya model use karo, bilkul voice-model fix ki
+// tarah. Sirf gemini-3 ya us se naya explicit model qabool hai.
+const GEMINI_MODEL = 'gemini-3.0-flash-lite';
+function resolveGeminiModel(raw) {
+  const m = String(raw || '').trim().replace(/^models\//, '');
+  const ver = m.match(/^gemini-(\d+(?:\.\d+)?)/i);
+  if (ver && Number(ver[1]) >= 3) return m;
+  return GEMINI_MODEL;
+}
+
 function buildProviderOrder(preferredRaw) {
   // 'Gemini' with a capital G (as typed in Render) must still match.
   const preferred = String(preferredRaw || 'gemini').trim().toLowerCase();
@@ -27,14 +39,17 @@ function buildProviderOrder(preferredRaw) {
     gemini: !!process.env.GEMINI_API_KEY,
     deepseek: !!process.env.DEEPSEEK_API_KEY,
   };
-  const base = ['groq','gemini','deepseek'];
-  const ordered = [preferred, ...base.filter(p => p !== preferred)];
+  // Gemini pehle: Groq free tier ki roz ki limit jaldi khatam hoti hai
+  // (2026-12-18 logs: RPD 100/100), Gemini primary ho to fallback
+  // par jana hi nahi parta.
+  const base = ['gemini', 'groq', 'deepseek'];
+  const ordered = have.gemini ? base : [preferred, ...base.filter(p => p !== preferred)];
   return ordered.filter(p => have[p]);
 }
 
 async function gemini(prompt, system) {
   const key = process.env.GEMINI_API_KEY;
-  const model = process.env.AI_MODEL_GEMINI || 'gemini-1.5-flash';
+  const model = resolveGeminiModel(process.env.AI_MODEL_GEMINI);
   if (!key) throw new Error('GEMINI_API_KEY missing');
   const body = {
     contents: [{ parts: [{ text: [system, prompt].filter(Boolean).join('\n\n') }]}]
@@ -104,7 +119,7 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
     if (!key || !prompt || !imageBuffer?.length) return null;
     // Inline base64 ki had: bohat bari image vision ko nahi bhejte.
     if (imageBuffer.length > 6 * 1024 * 1024) return null;
-    const model = process.env.AI_MODEL_GEMINI || 'gemini-1.5-flash';
+    const model = resolveGeminiModel(process.env.AI_MODEL_GEMINI);
     const body = {
       contents: [{
         parts: [
@@ -143,4 +158,4 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   }
 }
 
-module.exports = { askAI, askGeminiVision };
+module.exports = { askAI, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL };
