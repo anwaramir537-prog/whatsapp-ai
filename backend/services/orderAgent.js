@@ -4,7 +4,9 @@
 //
 // Safety rules baked in:
 // - Price/stock only ever come from the seller's own Products list.
-//   An unmatched product is kept as plain text with NO price invented.
+//   An unmatched/garbage product NEVER becomes an order (2026-12-18
+//   live bug WA-524005: voice-transcription garbage was confirmed).
+//   The agent asks for clarification / escalates instead.
 // - Discount / refund / payment disputes are never decided by the agent:
 //   transition() returns action 'escalate' so the seller is alerted.
 // - Incomplete details are re-asked, never guessed.
@@ -21,6 +23,35 @@ const CANCEL = /\b(cancel|rehne dein|rehne do|nahi chahiye|nahin chahiye|band ka
 const YES = /^(haan|han|ji|yes|theek|theek hai|ok|okay|confirm|bilkul|sahi hai|g)\b/i;
 const NO = /^(nahi|nahin|no|galat|ghalat)\b/i;
 const STATUS_QUERY = /\b(mera order|order status|order kahan|parcel kahan|delivery kab|order kab|tracking)\b/i;
+
+// Bot ki apni bheji hui summary/confirmation customer forward/paste kar
+// de to woh NAYA order nahi hai (2026-12-18 bug ki jad).
+const BOT_TEXT = /(order ki tafseel ye hai|mubarak ho! aap ka order confirm|confirm karne ke liye ["']?haan|aap ka order number hai\s*:\s*WA-|product\s*:[^\n]*\n\s*quantity\s*:|bohat shukriya! .* note kar liya\. ab apna naam)/i;
+function isBotEcho(text) { return BOT_TEXT.test(String(text || '')); }
+
+// Naam/address mein bot-jumlay, sawal ya transcription-garbage aye to
+// qabool nahi — dobara poochho, phir park + seller alert.
+const GARBAGE_PHRASE = /(shukriya message|message ke liye|confirm kar|jawab deta|jawab degi|tafseel|quantity|order number|note kar liya|likh dein|bhej do|bhejo number|stars? pe|record|airport|baby)/i;
+const NAME_STOP = new Set(['baby','record','airport','star','stars','number','product','quantity','address','phone','order','message','shukriya','confirm','tafseel','naam','bhejo','bhej','likh','dein','kya','hai','hoon','deta','deti','wala','wali','team','delivery','parcel']);
+function isSaneName(text) {
+  const t = String(text || '').trim();
+  if (t.length < 2 || t.length > 40 || /\d/.test(t) || GARBAGE_PHRASE.test(t)) return false;
+  const words = t.toLowerCase().replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4) return false;
+  if (words.some((w) => NAME_STOP.has(w))) return false;
+  // Jumla-numa naam (verb wale alfaaz) reject.
+  if (/\b(kar|karo|karein|deta|deti|hoon|hai|hain|chahiye|bhejein|likhein)\b/i.test(t)) return false;
+  return true;
+}
+function isSaneAddress(text) {
+  const t = String(text || '').trim();
+  if (t.length < 12 || t.length > 140 || GARBAGE_PHRASE.test(t)) return false;
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length < 3 || words.length > 16) return false;
+  if (/\?/.test(t)) return false;
+  if (/\b(shukriya|confirm|jawab|message|tafseel|quantity|hoon|deta hun|deti hun)\b/i.test(t)) return false;
+  return true;
+}
 
 // Money decisions the agent must never make alone.
 const ESCALATION = [
@@ -155,7 +186,7 @@ function makeOrderNumber(seed) {
 }
 
 function blankState() {
-  return { step: 'product', product: '', productId: null, unitPrice: null, quantity: null, name: '', address: '', phone: '', phoneAttempts: 0, parkedOrderId: null };
+  return { step: 'product', product: '', productId: null, unitPrice: null, quantity: null, name: '', address: '', phone: '', phoneAttempts: 0, productAttempts: 0, nameAttempts: 0, addressAttempts: 0, parkedOrderId: null, lastOrderNumber: '', lastOrderKey: '' };
 }
 
 function nextMissing(state) {
@@ -198,12 +229,53 @@ function applyProduct(state, hint, products) {
     state.productId = matched._id ? String(matched._id) : null;
     state.unitPrice = matched.price ? Number(matched.price) : null;
   } else {
-    // Not in the seller's list: keep the customer's words, invent no price.
-    state.product = hint;
-    state.productId = null;
-    state.unitPrice = null;
+    // List mein nahi = order nahi. Garbage product confirm karna hi
+    // 2026-12-18 wala bug tha; clarification/escalation caller karega.
+    return { unmatched: hint };
   }
   return {};
+}
+
+function productListText(products) {
+  const names = (products || []).filter((x) => x && x.name && !(Number(x.stock) <= 0 && x.stock !== null && x.stock !== undefined)).slice(0, 5).map((x) => x.name);
+  return names.length ? ` Hamare paas ye hai: ${names.join(', ')}. In mein se konsa chahiye?` : '';
+}
+
+// Unmatched product: pehle clarification, doosri dafa seller ko escalate.
+// Seller ki product list hi khaali ho to bhi invent nahi — escalate.
+function unmatchedProduct(next, hint, products) {
+  next.product = ''; next.productId = null; next.unitPrice = null;
+  next.productAttempts = (Number(next.productAttempts) || 0) + 1;
+  next.step = 'product';
+  if (!products || !products.length) {
+    next.step = 'escalated';
+    return { state: next, reply: 'Shukriya! Is product ki availability main hamari team se confirm karke batata hun. Team jald aap se rabta karegi.', action: 'escalate', escalateReason: `Customer ne "${hint}" order karna chaha lekin seller ki Products list khaali hai — availability/price aap confirm karein, bot ne order nahi banaya.` };
+  }
+  if (next.productAttempts >= 2) {
+    next.step = 'escalated';
+    return { state: next, reply: 'Maazrat, ye product hamari list mein samajh nahi aya. Main hamari team ko bata deta hun, woh khud aap se rabta karke confirm kar legi. Shukriya!', action: 'escalate', escalateReason: `Customer ka product "${hint}" Products list se match nahi hua (2 koshishein). Bot ne garbage order nahi banaya, aap khud rabta karein.` };
+  }
+  return { state: next, reply: `Maazrat, "${hint}" hamari list mein nahi mila.${productListText(products)} Product ka sahi naam likh dein.`, action: null };
+}
+
+function parkIncomplete(next, reason) {
+  next.step = 'pending_contact';
+  return {
+    state: next,
+    reply: 'Koi baat nahi, aap ka order note kar liya hai. Hamari team khud aap se rabta karke tafseel confirm kar legi. Shukriya!',
+    action: 'park_order',
+    escalateReason: reason,
+    order: {
+      customerName: next.name || '', product: next.product, quantity: next.quantity || 1,
+      phone: next.phone || '', address: next.address || '', unitPrice: next.unitPrice,
+      total: next.unitPrice ? next.unitPrice * (next.quantity || 1) : null,
+      orderNumber: makeOrderNumber(), status: 'pending_contact',
+    },
+  };
+}
+
+function orderKey(o) {
+  return [o.product, o.quantity, o.customerName || o.name, o.phone, o.address].join('|').toLowerCase();
 }
 
 // Pure state machine. state=null means no active order.
@@ -211,7 +283,21 @@ function applyProduct(state, hint, products) {
 // this message is not order-related (let FAQ/smart reply handle it).
 function transition(state, text, { products = [] } = {}) {
   const clean = String(text || '').trim();
-  const active = state && state.step && state.step !== 'done';
+  const active = state && state.step && state.step !== 'done' && state.step !== 'escalated';
+
+  // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
+  // confirm ke baad dobara "haan"/summary par order dobara confirm
+  // nahi hota, naam/address dobara nahi poochha jata.
+  if (isBotEcho(clean)) {
+    if (state && state.step === 'done' && state.lastOrderNumber) {
+      return { state, reply: `Ji, aap ka order pehle hi confirm hai. Order number: ${state.lastOrderNumber}. Hamari team jald rabta karegi. Shukriya!`, action: null };
+    }
+    if (active) return { state, reply: 'Ji, tafseel note hai. Meharbani karke sirf apni maloomat likh dein.', action: null };
+    return null;
+  }
+  if (state && state.step === 'done' && YES.test(clean) && clean.split(/\s+/).length <= 3) {
+    return { state, reply: state.lastOrderNumber ? `Ji, aap ka order pehle hi confirm hai. Order number: ${state.lastOrderNumber}. Shukriya!` : 'Ji, shukriya!', action: null };
+  }
 
   const escalation = needsEscalation(clean);
   if (escalation && (active || ORDER_WORDS.test(clean) || /\b(refund|discount)\b/i.test(clean))) {
@@ -235,6 +321,7 @@ function transition(state, text, { products = [] } = {}) {
         next.step = 'product';
         return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. Aap koi aur cheez order karna chahenge? Product ka naam likh dein.`, action: null };
       }
+      if (r.unmatched) return unmatchedProduct(next, r.unmatched, products);
     }
     next.step = nextMissing(next);
     const intro = next.product
@@ -254,11 +341,12 @@ function transition(state, text, { products = [] } = {}) {
   // reply ko handle karne do — loop kabhi nahi.
   if (next.step === 'pending_contact') {
     const phone = normalizePhone(clean);
-    if (!phone) return null;
-    next.phone = phone;
-    next.phoneAttempts = 0;
-    next.step = 'confirm';
-    return { state: next, reply: confirmText(next), action: null };
+    if (phone) { next.phone = phone; next.phoneAttempts = 0; }
+    else if (!next.name && isSaneName(clean)) { next.name = clean; next.nameAttempts = 0; }
+    else if (!next.address && isSaneAddress(clean)) { next.address = clean; next.addressAttempts = 0; }
+    else return null; // loop nahi, FAQ/smart reply handle kare
+    next.step = nextMissing(next);
+    return { state: next, reply: next.step === 'confirm' ? confirmText(next) : askFor(next.step, next), action: null };
   }
 
   if (next.step === 'product') {
@@ -270,20 +358,25 @@ function transition(state, text, { products = [] } = {}) {
       next.product = ''; next.unitPrice = null; next.productId = null;
       return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. Aap koi aur cheez order karna chahenge? Product ka naam likh dein.`, action: null };
     }
+    if (r.unmatched) return unmatchedProduct(next, r.unmatched, products);
   } else if (next.step === 'quantity') {
     const q = extractQuantity(clean);
     if (!q) return { state: next, reply: 'Meharbani karke quantity sirf number mein likh dein, masalan 1 ya 2.', action: null };
     next.quantity = q;
   } else if (next.step === 'name') {
-    if (clean.length < 2 || /^\d+$/.test(clean)) {
-      return { state: next, reply: 'Meharbani karke apna sahi naam likh dein.', action: null };
+    if (!isSaneName(clean)) {
+      next.nameAttempts = (Number(next.nameAttempts) || 0) + 1;
+      if (next.nameAttempts >= 2) return parkIncomplete(next, `Customer ka naam 2 koshishon mein sahi nahi mila (aakhri jawab: "${clean.slice(0, 80)}"). Order pending_contact park hai: ${next.product} x ${next.quantity || 1}. Aap khud rabta karke naam confirm karein.`);
+      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
     }
-    next.name = clean;
+    next.name = clean; next.nameAttempts = 0;
   } else if (next.step === 'address') {
-    if (clean.length < 12 || clean.split(/\s+/).length < 2) {
+    if (!isSaneAddress(clean)) {
+      next.addressAttempts = (Number(next.addressAttempts) || 0) + 1;
+      if (next.addressAttempts >= 2) return parkIncomplete(next, `Customer ka address 2 koshishon mein sahi nahi mila (aakhri jawab: "${clean.slice(0, 80)}"). Order pending_contact park hai: ${next.product} x ${next.quantity || 1}, ${next.name}. Aap khud rabta karke address confirm karein.`);
       return { state: next, reply: 'Address thora mukammal likh dein (ghar number, gali/mohalla, sheher), taake delivery mein mushkil na ho.', action: null };
     }
-    next.address = clean;
+    next.address = clean; next.addressAttempts = 0;
   } else if (next.step === 'phone') {
     const phone = normalizePhone(clean);
     if (!phone) {
@@ -314,6 +407,12 @@ function transition(state, text, { products = [] } = {}) {
     next.phoneAttempts = 0;
   } else if (next.step === 'confirm') {
     if (YES.test(clean)) {
+      // Aakhri hifazat: purani/garbage state se bhi order confirm na ho.
+      const matched = matchProduct(next.product, products);
+      if (!matched || matched.name !== next.product) return unmatchedProduct(next, next.product, products);
+      if (!isSaneName(next.name)) { next.step = 'name'; next.name = ''; return { state: next, reply: 'Maazrat, naam dobara confirm kar dein. Sirf apna naam likh dein, masalan: Ali Raza.', action: null }; }
+      if (!isSaneAddress(next.address)) { next.step = 'address'; next.address = ''; return { state: next, reply: 'Maazrat, address dobara confirm kar dein (ghar number, gali/mohalla, sheher).', action: null }; }
+      if (!normalizePhone(next.phone)) { next.step = 'phone'; next.phone = ''; return { state: next, reply: 'Maazrat, mobile number dobara likh dein, masalan: 03001234567.', action: null }; }
       const order = {
         customerName: next.name,
         product: next.product,
@@ -326,7 +425,7 @@ function transition(state, text, { products = [] } = {}) {
         parkedOrderId: next.parkedOrderId || null,
       };
       return {
-        state: { step: 'done' },
+        state: { step: 'done', lastOrderNumber: order.orderNumber, lastOrderKey: orderKey(order) },
         reply: `Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: ${order.orderNumber}. Hamari team jald hi aap se rabta karke delivery ki tafseel bata degi. Shukriya!`,
         action: 'save_order',
         order,
@@ -349,5 +448,5 @@ function transition(state, text, { products = [] } = {}) {
 
 module.exports = {
   parseOrderIntent, matchProduct, normalizePhone, makeOrderNumber,
-  needsEscalation, isStatusQuery, extractQuantity, transition,
+  needsEscalation, isStatusQuery, extractQuantity, transition, isBotEcho, isSaneName, isSaneAddress,
 };
