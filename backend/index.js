@@ -11,6 +11,7 @@ const { connectWhatsApp, getStatus, resetWhatsApp, sendMessage, requestPairing }
 const { uploadMiddleware, uploadFAQ, listFAQ, importFAQCSV, createFAQ, updateFAQ, deleteFAQ } = require('./controllers/faqController');
 const { register, login, me } = require('./controllers/authController');
 const { listUsers, activateUser } = require('./controllers/adminController');
+const { subscriptionUploadMiddleware, createSubscriptionPayment, listMySubscriptionPayments, listAdminSubscriptionPayments, getSubscriptionPaymentImage, confirmSubscriptionPayment, rejectSubscriptionPayment } = require('./controllers/subscriptionController');
 const { socketAuth } = require('./middleware/auth');
 const authMiddleware = require('./middleware/authMiddleware');
 const { history, analytics } = require('./controllers/chatController');
@@ -51,6 +52,16 @@ app.get('/api/auth/me', authMiddleware, me);
 // Admin routes (plan activation)
 app.get('/api/admin/users', authMiddleware, listUsers);
 app.post('/api/admin/activate', authMiddleware, activateUser);
+
+// Subscription payment (Rs.999 screenshot upload + admin confirm).
+// Auth only, NO plan gate — expired seller bhi screenshot upload kar
+// sakta hai taake payment record ghayab na ho (Nasir, 2026-12-18).
+app.post('/api/subscription/payments', authMiddleware, subscriptionUploadMiddleware, createSubscriptionPayment);
+app.get('/api/subscription/payments', authMiddleware, listMySubscriptionPayments);
+app.get('/api/admin/subscription-payments', authMiddleware, listAdminSubscriptionPayments);
+app.get('/api/admin/subscription-payments/:id/image', authMiddleware, getSubscriptionPaymentImage);
+app.post('/api/admin/subscription-payments/:id/confirm', authMiddleware, confirmSubscriptionPayment);
+app.post('/api/admin/subscription-payments/:id/reject', authMiddleware, rejectSubscriptionPayment);
 
 // WhatsApp routes (Baileys) — all authenticated + ownership-checked in
 // the controller (security fix, 2026-12-17: connect/pairing were open,

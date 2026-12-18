@@ -12,6 +12,14 @@ export default function PlanBanner() {
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [users, setUsers] = useState(null)
   const [adminMsg, setAdminMsg] = useState('')
+  const [payFile, setPayFile] = useState(null)
+  const [payAmount, setPayAmount] = useState('999')
+  const [payMethod, setPayMethod] = useState('jazzcash')
+  const [payTxn, setPayTxn] = useState('')
+  const [payMsg, setPayMsg] = useState('')
+  const [myPayments, setMyPayments] = useState([])
+  const [adminPayments, setAdminPayments] = useState([])
+  const [payImages, setPayImages] = useState({})
 
   const loadMe = async () => {
     try { const { data } = await api.get('/auth/me'); setMe(data.user) } catch {}
@@ -19,8 +27,47 @@ export default function PlanBanner() {
   const loadUsers = async () => {
     try { const { data } = await api.get('/admin/users'); setUsers(data.users || []) } catch {}
   }
+  const loadMyPayments = async () => {
+    try { const { data } = await api.get('/subscription/payments'); setMyPayments(data.payments || []) } catch {}
+  }
+  const loadAdminPayments = async () => {
+    try { const { data } = await api.get('/admin/subscription-payments'); setAdminPayments(data.payments || []) } catch {}
+  }
   useEffect(() => { loadMe() }, [])
-  useEffect(() => { if (me?.isAdmin) loadUsers() }, [me])
+  useEffect(() => { if (me?.isAdmin) { loadUsers(); loadAdminPayments() } }, [me])
+  useEffect(() => { if (me && !me.isAdmin) loadMyPayments() }, [me])
+
+  const uploadPayment = async () => {
+    if (!payFile) { setPayMsg('Pehle payment screenshot select karein.'); return }
+    try {
+      const form = new FormData()
+      form.append('file', payFile)
+      form.append('amount', payAmount)
+      form.append('method', payMethod)
+      if (payTxn.trim()) form.append('transactionId', payTxn.trim())
+      const { data } = await api.post('/subscription/payments', form)
+      setPayMsg(data.payment?.warning
+        ? `Screenshot record ho gaya hai (pending). Note: ${data.payment.warning}`
+        : 'Screenshot record ho gaya hai — confirm hote hi account 30 din ke liye active ho jayega.')
+      setPayFile(null); setPayTxn('')
+      await loadMyPayments()
+    } catch (e) { setPayMsg(e?.response?.data?.error || 'Upload fail ho gaya, dobara try karein.') }
+  }
+
+  const decidePayment = async (id, decision) => {
+    try {
+      await api.post(`/admin/subscription-payments/${id}/${decision}`)
+      setAdminMsg(decision === 'confirm' ? 'Payment confirm — seller 30 din ke liye active ho gaya.' : 'Payment reject kar di gayi.')
+      await loadAdminPayments(); await loadUsers()
+    } catch { setAdminMsg('Action fail ho gaya.') }
+  }
+
+  const viewPaymentImage = async (id) => {
+    try {
+      const { data } = await api.get(`/admin/subscription-payments/${id}/image`, { responseType: 'blob' })
+      setPayImages(prev => ({ ...prev, [id]: URL.createObjectURL(data) }))
+    } catch { setAdminMsg('Screenshot load nahi hua.') }
+  }
 
   const activate = async (id) => {
     try {
@@ -39,7 +86,32 @@ export default function PlanBanner() {
       {PAYMENT_DETAILS
         ? <div className="text-sm border rounded p-2 bg-gray-50 whitespace-pre-line">{PAYMENT_DETAILS}</div>
         : <div className="text-sm text-gray-700">Payment (JazzCash / SadaPay) ki tafseel ke liye WhatsApp par rabta karein.</div>}
-      <div className="text-xs text-gray-600">Payment ke baad apni payment ki screenshot WhatsApp par bhej dein — aap ka account 30 din ke liye activate kar diya jayega.</div>
+      <div className="text-xs text-gray-600">Payment ke baad screenshot yahin upload karein — ye aap ke account ke saath record ho jayega. Confirm hote hi account 30 din ke liye activate ho jayega.</div>
+      <div className="space-y-2 border rounded p-2 bg-gray-50">
+        <div className="text-sm font-medium">Payment screenshot upload karein</div>
+        <input type="file" accept="image/*" onChange={e => setPayFile(e.target.files?.[0] || null)} className="text-sm w-full" />
+        <div className="flex gap-2 flex-wrap">
+          <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="Amount (Rs.)" className="border rounded px-2 py-1 text-sm w-32" />
+          <select value={payMethod} onChange={e => setPayMethod(e.target.value)} className="border rounded px-2 py-1 text-sm">
+            <option value="jazzcash">JazzCash</option>
+            <option value="sadapay">SadaPay</option>
+            <option value="other">Other</option>
+          </select>
+          <input value={payTxn} onChange={e => setPayTxn(e.target.value)} placeholder="Transaction ID (optional)" className="border rounded px-2 py-1 text-sm flex-1 min-w-40" />
+        </div>
+        <button onClick={uploadPayment} className="px-3 py-1.5 bg-green-600 text-white text-sm rounded">Screenshot Bhejein</button>
+        {payMsg && <div className="text-xs text-gray-700">{payMsg}</div>}
+        {myPayments.length > 0 && (
+          <div className="space-y-1">
+            {myPayments.map(p => (
+              <div key={p.id} className="text-xs border rounded px-2 py-1 bg-white">
+                {new Date(p.createdAt).toLocaleDateString()} · Rs.{p.amountClaimed ?? '—'} · {p.method} · <b>{p.status}</b>
+                {p.status === 'confirmed' && p.activatedUntil ? ` · active till ${new Date(p.activatedUntil).toLocaleDateString()}` : ''}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 
@@ -61,6 +133,26 @@ export default function PlanBanner() {
               </div>
             ))}
             {users && users.length === 0 && <div className="text-xs text-gray-500">No users yet.</div>}
+          </div>
+          <div className="font-semibold pt-2">Subscription Payments (Rs.999)</div>
+          <div className="text-xs text-gray-600">Seller ke bheje hue payment screenshots. Screenshot dekh kar Confirm karein — seller 30 din ke liye active ho jayega aur record save rahega.</div>
+          <div className="space-y-1">
+            {adminPayments.map(p => (
+              <div key={p.id} className="text-sm border rounded px-2 py-1 bg-white space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex-1 min-w-0">
+                    <span className="font-medium">{p.email}</span>
+                    <span className="text-xs text-gray-500"> · Rs.{p.amountClaimed ?? '—'} · {p.method}{p.transactionId ? ` · Txn ${p.transactionId}` : ''} · {new Date(p.createdAt).toLocaleString()} · <b>{p.status}</b></span>
+                  </div>
+                  <button onClick={() => viewPaymentImage(p.id)} className="px-2 py-1 text-xs bg-gray-600 text-white rounded">Screenshot Dekhein</button>
+                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'confirm')} className="px-2 py-1 text-xs bg-green-600 text-white rounded">Confirm — 30 din</button>}
+                  {p.status === 'pending' && <button onClick={() => decidePayment(p.id, 'reject')} className="px-2 py-1 text-xs bg-red-600 text-white rounded">Reject</button>}
+                </div>
+                {p.warning && <div className="text-xs text-amber-700">⚠️ {p.warning}</div>}
+                {payImages[p.id] && <img src={payImages[p.id]} alt="Payment screenshot" className="max-w-full rounded border" />}
+              </div>
+            ))}
+            {adminPayments.length === 0 && <div className="text-xs text-gray-500">Abhi koi subscription payment nahi ayi.</div>}
           </div>
         </div>
       )}
