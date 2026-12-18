@@ -122,3 +122,18 @@ test('xlsx: inline strings parse', () => {
   assert.equal(r.valid.length, 1);
   assert.equal(r.valid[0].name, 'Kurta');
 });
+
+test('xlsx: zip-bomb declared expanded size is rejected before inflating', () => {
+  const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Product Name</t></is></c></row></sheetData></worksheet>';
+  const buf = makeXlsx(sheet);
+  // Lie in central directory: claim 50 MB uncompressed for the sheet entry.
+  const central = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.ok(central > 0);
+  buf.writeUInt32LE(50 * 1024 * 1024, central + 24);
+  assert.throws(() => parseProductFile(buf, 'bomb.xlsx'), /expanded size|bohat bari/);
+});
+
+test('xlsx: highly compressible large sheet hits ratio/entry caps', () => {
+  const big = '<worksheet><sheetData>' + '<row><c><v>1</v></c></row>'.repeat(400000) + '</sheetData></worksheet>';
+  assert.throws(() => parseProductFile(makeXlsx(big), 'big.xlsx'), /expanded|ratio|bohat/);
+});
