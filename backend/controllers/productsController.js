@@ -23,11 +23,11 @@ exports.createProduct = async (req, res) => {
     const { name, price, stock, category, keywords } = req.body || {};
     if (!name) return res.status(400).json({ error: 'name required' });
     const product = await Product.create({
-      userId, name: String(name), price: Number(price) || 0,
+      userId, name: String(name), normalizedName: String(name).trim().toLowerCase().replace(/\s+/g, ' '), price: Number(price) || 0,
       stock: Number(stock) || 0, category: String(category || ''), keywords: String(keywords || ''),
     });
     res.json({ product });
-  } catch (e) { res.status(500).json({ error: e?.message || 'create product failed' }); }
+  } catch (e) { if (e?.code === 11000) return res.status(409).json({ error: 'ye product pehle se maujood hai' }); res.status(500).json({ error: e?.message || 'create product failed' }); }
 };
 
 exports.updateProduct = async (req, res) => {
@@ -36,7 +36,7 @@ exports.updateProduct = async (req, res) => {
     const userId = guard(req, res); if (!userId) return;
     const { name, price, stock, category, keywords } = req.body || {};
     const set = {};
-    if (name !== undefined) set.name = String(name);
+    if (name !== undefined) { set.name = String(name); set.normalizedName = String(name).trim().toLowerCase().replace(/\s+/g, ' '); }
     if (price !== undefined) set.price = Number(price) || 0;
     if (stock !== undefined) set.stock = Number(stock) || 0;
     if (category !== undefined) set.category = String(category);
@@ -44,7 +44,7 @@ exports.updateProduct = async (req, res) => {
     const product = await Product.findOneAndUpdate({ _id: req.params.id, userId }, { $set: set }, { new: true }).lean();
     if (!product) return res.status(404).json({ error: 'product not found' });
     res.json({ product });
-  } catch (e) { res.status(500).json({ error: e?.message || 'update product failed' }); }
+  } catch (e) { if (e?.code === 11000) return res.status(409).json({ error: 'ye product pehle se maujood hai' }); res.status(500).json({ error: e?.message || 'update product failed' }); }
 };
 
 exports.deleteProduct = async (req, res) => {
@@ -104,17 +104,34 @@ exports.importProducts = async (req, res) => {
     const { userId, result } = v;
     // Same Products collection the bot/order system reads — imported items are live immediately.
     const docs = result.valid.map((p) => ({
-      userId, name: p.name, price: p.price, stock: p.stock,
+      userId, name: p.name, normalizedName: normalizeName(p.name), price: p.price, stock: p.stock,
       category: p.category, keywords: p.keywords, description: p.description, imageUrl: p.imageUrl,
     }));
+    // Atomic insert: upsert with $setOnInsert on the unique (userId, normalizedName)
+    // index. Two concurrent imports of the same product cannot both insert —
+    // the loser matches the winner's doc and inserts nothing (counted skipped).
     let inserted = 0;
     if (docs.length) {
-      const created = await Product.insertMany(docs, { ordered: false });
-      inserted = created.length;
+      const ops = docs.map((d) => ({
+        updateOne: {
+          filter: { userId: d.userId, normalizedName: d.normalizedName },
+          update: { $setOnInsert: d },
+          upsert: true,
+        },
+      }));
+      try {
+        const r = await Product.bulkWrite(ops, { ordered: false });
+        inserted = r.upsertedCount || 0;
+      } catch (e) {
+        // Duplicate-key races surface here with ordered:false; count what landed.
+        inserted = e?.result?.upsertedCount || e?.result?.nUpserted || 0;
+        if (!e?.result && e?.code !== 11000) throw e;
+      }
     }
+    const raceSkipped = docs.length - inserted;
     res.json({
       ok: true, total: result.total, inserted,
-      skipped: result.duplicates.length, failed: result.errors.length,
+      skipped: result.duplicates.length + raceSkipped, failed: result.errors.length,
       errors: result.errors, duplicates: result.duplicates,
     });
   } catch (e) { res.status(500).json({ error: e?.message || 'product import failed' }); }
