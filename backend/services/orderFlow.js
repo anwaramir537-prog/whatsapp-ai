@@ -47,7 +47,7 @@ async function handleOrderFlow({ userId, contactId, text }) {
   try {
     products = await Product.find({ userId }).limit(500).lean();
   } catch {
-    products = []; // no product list -> free-text product, no price invented
+    products = []; // khaali list -> orderAgent escalate karega, summary/order kabhi nahi
   }
 
   const result = transition(state, text, { products });

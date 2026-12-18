@@ -196,3 +196,56 @@ test('phone loop breaker: 2nd dafa text ki hidayat, 3rd dafa park + escalate', (
   assert.equal(resumed.state.phone, '03001234567');
   assert.equal(resumed.state.phoneAttempts, 0);
 });
+
+test('round2: Naam Ok aur address product-jumla reject (2026-12-18 live bug)', () => {
+  const { isSaneName, isSaneAddress } = require('../services/orderAgent');
+  assert.equal(isSaneName('Ok', 'Kale suit'), false);
+  assert.equal(isSaneName('haan'), false);
+  assert.equal(isSaneName('Ali'), false);
+  assert.equal(isSaneName('Ali Raza', 'Kaala Suit'), true);
+  assert.equal(isSaneAddress('Mujhe Kale suit chieay'), false);
+  assert.equal(isSaneAddress('House 12, Gali 3, Lahore'), true);
+  // Poora flow: Ok naam par rukay, product-jumla address par rukay.
+  let r = transition(null, 'Mujhe Kale suit chieay 2', { products: PRODUCTS });
+  if (!r.state.product) r = transition(r.state, 'kaala suit', { products: PRODUCTS });
+  r = transition(r.state, 'Ok', { products: PRODUCTS });
+  assert.equal(r.state.step, 'name');
+  assert.equal(r.state.name, '');
+  r = transition(r.state, 'Ali Raza', { products: PRODUCTS });
+  assert.equal(r.state.step, 'address');
+  r = transition(r.state, 'Mujhe Kale suit chieay', { products: PRODUCTS });
+  assert.equal(r.state.step, 'address');
+  assert.equal(r.state.address, '');
+  // Purani garbage state confirm screen se bhi wapas jaye.
+  const garbage = { step: 'confirm', product: 'Kaala Suit', quantity: 2, name: 'Ok', address: 'Mujhe Kale suit chieay', phone: '03109278378', unitPrice: 2500 };
+  const g = transition(garbage, 'haan', { products: PRODUCTS });
+  assert.notEqual(g.action, 'save_order');
+  assert.equal(g.state.step, 'name');
+});
+
+test('khaali Products list: fresh aur purani state dono par summary kabhi nahi (2026-12-18)', () => {
+  // Fresh exact case: dashboard Products & Stock (0).
+  const fresh = transition(null, 'Mujhe Kale suit chieay', { products: [] });
+  assert.equal(fresh.action, 'escalate');
+  assert.equal(fresh.state.step, 'escalated');
+  assert.equal(fresh.order, undefined);
+  assert.doesNotMatch(fresh.reply, /Order ki tafseel/);
+  assert.match(fresh.reply, /team se confirm/);
+  assert.match(fresh.escalateReason, /Products list khaali/);
+
+  // Purani active state (guardrail se pehle bani) naam wale step par:
+  // khaali list par naam/address lene ke bajaye foran escalate.
+  const stale = { step: 'name', product: 'Kale suit', quantity: 2, name: '', address: '', phone: '' };
+  const s = transition(stale, 'Ali Raza', { products: [] });
+  assert.equal(s.action, 'escalate');
+  assert.equal(s.order, undefined);
+  assert.doesNotMatch(s.reply, /Order ki tafseel/);
+
+  // Purani confirm state, sahi naam/address/phone ke bawajood:
+  // khaali list par summary/confirm kabhi nahi.
+  const staleConfirm = { step: 'confirm', product: 'Kale suit', quantity: 2, name: 'Ali Raza', address: 'House 12, Gali 3, Lahore', phone: '03109278378', unitPrice: null };
+  const c = transition(staleConfirm, 'haan', { products: [] });
+  assert.equal(c.action, 'escalate');
+  assert.equal(c.order, undefined);
+  assert.doesNotMatch(c.reply, /order confirm ho gaya/);
+});

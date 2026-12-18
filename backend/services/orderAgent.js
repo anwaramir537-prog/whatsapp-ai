@@ -18,7 +18,7 @@ const QTY_WORDS = {
 };
 
 const ORDER_WORDS = /\b(order|book|booking|mangwana|mangwa|bhej)\b|آرڈر|بکنگ/i;
-const WANT_WORDS = /\b(chahiye|chahye|lena hai|leina hai)\b/i;
+const WANT_WORDS = /\b(chahiye|chahye|chieay|chaiye|lena hai|leina hai)\b/i;
 const CANCEL = /\b(cancel|rehne dein|rehne do|nahi chahiye|nahin chahiye|band karein)\b/i;
 const YES = /^(haan|han|ji|yes|theek|theek hai|ok|okay|confirm|bilkul|sahi hai|g)\b/i;
 const NO = /^(nahi|nahin|no|galat|ghalat)\b/i;
@@ -32,17 +32,23 @@ function isBotEcho(text) { return BOT_TEXT.test(String(text || '')); }
 // Naam/address mein bot-jumlay, sawal ya transcription-garbage aye to
 // qabool nahi — dobara poochho, phir park + seller alert.
 const GARBAGE_PHRASE = /(shukriya message|message ke liye|confirm kar|jawab deta|jawab degi|tafseel|quantity|order number|note kar liya|likh dein|bhej do|bhejo number|stars? pe|record|airport|baby)/i;
-const NAME_STOP = new Set(['baby','record','airport','star','stars','number','product','quantity','address','phone','order','message','shukriya','confirm','tafseel','naam','bhejo','bhej','likh','dein','kya','hai','hoon','deta','deti','wala','wali','team','delivery','parcel']);
-function isSaneName(text) {
+const NAME_STOP = new Set(['baby','record','airport','star','stars','number','product','quantity','address','phone','order','message','shukriya','confirm','tafseel','naam','bhejo','bhej','likh','dein','kya','hai','hoon','deta','deti','wala','wali','team','delivery','parcel','ok','okay','haan','han','nahi','nahin','theek','yes','no','g','ji','bilkul','sahi','acha','achha','mujhe','chahiye','chieay','chahye','suit','kurta','kapray','kapra']);
+// Naam kam az kam 2 alfaaz (masalan Ali Raza). 'Ok'/'haan' jaisa aik
+// lafz jawab kabhi naam nahi (2026-12-18 live bug: Naam 'Ok').
+function isSaneName(text, product = '') {
   const t = String(text || '').trim();
-  if (t.length < 2 || t.length > 40 || /\d/.test(t) || GARBAGE_PHRASE.test(t)) return false;
+  if (t.length < 5 || t.length > 40 || /\d/.test(t) || GARBAGE_PHRASE.test(t)) return false;
   const words = t.toLowerCase().replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
-  if (!words.length || words.length > 4) return false;
-  if (words.some((w) => NAME_STOP.has(w))) return false;
+  if (words.length < 2 || words.length > 4) return false;
+  if (words.some((w) => w.length < 2 || NAME_STOP.has(w))) return false;
+  const productWords = new Set(String(product || '').toLowerCase().split(/[^a-z]+/).filter(Boolean));
+  if (words.some((w) => productWords.has(w))) return false;
   // Jumla-numa naam (verb wale alfaaz) reject.
-  if (/\b(kar|karo|karein|deta|deti|hoon|hai|hain|chahiye|bhejein|likhein)\b/i.test(t)) return false;
+  if (/\b(kar|karo|karein|deta|deti|hoon|hai|hain|chahiye|chieay|bhejein|likhein|mujhe)\b/i.test(t)) return false;
   return true;
 }
+const ADDRESS_SIGNAL = /\b(house|ghar|makan|makaan|gali|mohalla|muhalla|road|street|block|sector|town|colony|near|paas|pas|chowk|bazaar|bazar|village|gaon|tehsil|district|zila|flat|floor|plaza|market|phase|avenue|lane|main)\b/i;
+const CITY_SIGNAL = /\b(lahore|karachi|islamabad|rawalpindi|faisalabad|multan|peshawar|quetta|gujranwala|sialkot|hyderabad|bahawalpur|sargodha|sukkur|abbottabad|mardan|gujrat|jhang|rahim yar khan|sahiwal|okara|kasur|sheikhupura|jhelum|chakwal|attock|mirpur|muzaffarabad)\b/i;
 function isSaneAddress(text) {
   const t = String(text || '').trim();
   if (t.length < 12 || t.length > 140 || GARBAGE_PHRASE.test(t)) return false;
@@ -50,6 +56,11 @@ function isSaneAddress(text) {
   if (words.length < 3 || words.length > 16) return false;
   if (/\?/.test(t)) return false;
   if (/\b(shukriya|confirm|jawab|message|tafseel|quantity|hoon|deta hun|deti hun)\b/i.test(t)) return false;
+  // Product maangne wala jumla address nahi (live bug: 'Mujhe Kale suit chieay').
+  if (/\b(mujhe|mujhy|chahiye|chieay|chahye|bhej do|bhej dein|lena hai|leina hai|mangwana|order karna)\b/i.test(t)) return false;
+  // Asal address ki nishani lazmi: ghar/gali/mohalla/sheher ya number+alfaaz.
+  const hasSignal = ADDRESS_SIGNAL.test(t) || CITY_SIGNAL.test(t) || (/\d/.test(t) && words.length >= 4);
+  if (!hasSignal) return false;
   return true;
 }
 
@@ -82,7 +93,7 @@ function extractQuantity(text) {
   return null;
 }
 
-const FILLER = /\b(mujhe|mujhy|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|do|dein|dena|chahiye|chahye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
+const FILLER = /\b(mujhe|mujhy|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
 
 function productHint(text) {
   const hint = String(text || '')
@@ -336,16 +347,36 @@ function transition(state, text, { products = [] } = {}) {
 
   const next = { ...blankState(), ...state };
 
+  // Purani active state (masalan guardrail se pehle bani hui) bhi
+  // summary/confirm tak nahi ja sakti jab tak product seller ki
+  // maujooda Products list se match na ho. List khaali (Products 0)
+  // ho to naam/address/phone lene ke bajaye foran escalate — yehi
+  // 2026-12-18 wala Kale suit bug tha: list khaali, phir bhi summary.
+  if (next.product) {
+    const matched = matchProduct(next.product, products);
+    if (!matched || matched.name !== next.product) {
+      return unmatchedProduct(next, next.product, products);
+    }
+  }
+
   // Parked order (number na milne par seller ko alert gaya tha): customer
   // sahi number bhej de to wahin se confirm par jao; warna FAQ/smart
   // reply ko handle karne do — loop kabhi nahi.
   if (next.step === 'pending_contact') {
     const phone = normalizePhone(clean);
     if (phone) { next.phone = phone; next.phoneAttempts = 0; }
-    else if (!next.name && isSaneName(clean)) { next.name = clean; next.nameAttempts = 0; }
+    else if (!next.name && isSaneName(clean, next.product)) { next.name = clean; next.nameAttempts = 0; }
     else if (!next.address && isSaneAddress(clean)) { next.address = clean; next.addressAttempts = 0; }
     else return null; // loop nahi, FAQ/smart reply handle kare
     next.step = nextMissing(next);
+    if (next.step === 'confirm' && !isSaneName(next.name, next.product)) {
+      next.step = 'name'; next.name = '';
+      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
+    }
+    if (next.step === 'confirm' && !isSaneAddress(next.address)) {
+      next.step = 'address'; next.address = '';
+      return { state: next, reply: 'Address thora mukammal likh dein (ghar number, gali/mohalla, sheher), taake delivery mein mushkil na ho.', action: null };
+    }
     return { state: next, reply: next.step === 'confirm' ? confirmText(next) : askFor(next.step, next), action: null };
   }
 
@@ -364,7 +395,7 @@ function transition(state, text, { products = [] } = {}) {
     if (!q) return { state: next, reply: 'Meharbani karke quantity sirf number mein likh dein, masalan 1 ya 2.', action: null };
     next.quantity = q;
   } else if (next.step === 'name') {
-    if (!isSaneName(clean)) {
+    if (!isSaneName(clean, next.product)) {
       next.nameAttempts = (Number(next.nameAttempts) || 0) + 1;
       if (next.nameAttempts >= 2) return parkIncomplete(next, `Customer ka naam 2 koshishon mein sahi nahi mila (aakhri jawab: "${clean.slice(0, 80)}"). Order pending_contact park hai: ${next.product} x ${next.quantity || 1}. Aap khud rabta karke naam confirm karein.`);
       return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
@@ -410,7 +441,7 @@ function transition(state, text, { products = [] } = {}) {
       // Aakhri hifazat: purani/garbage state se bhi order confirm na ho.
       const matched = matchProduct(next.product, products);
       if (!matched || matched.name !== next.product) return unmatchedProduct(next, next.product, products);
-      if (!isSaneName(next.name)) { next.step = 'name'; next.name = ''; return { state: next, reply: 'Maazrat, naam dobara confirm kar dein. Sirf apna naam likh dein, masalan: Ali Raza.', action: null }; }
+      if (!isSaneName(next.name, next.product)) { next.step = 'name'; next.name = ''; return { state: next, reply: 'Maazrat, naam dobara confirm kar dein. Sirf apna naam likh dein, masalan: Ali Raza.', action: null }; }
       if (!isSaneAddress(next.address)) { next.step = 'address'; next.address = ''; return { state: next, reply: 'Maazrat, address dobara confirm kar dein (ghar number, gali/mohalla, sheher).', action: null }; }
       if (!normalizePhone(next.phone)) { next.step = 'phone'; next.phone = ''; return { state: next, reply: 'Maazrat, mobile number dobara likh dein, masalan: 03001234567.', action: null }; }
       const order = {
@@ -439,6 +470,16 @@ function transition(state, text, { products = [] } = {}) {
   }
 
   next.step = nextMissing(next);
+  // Summary dikhane se pehle bhi naam/address dobara check — garbage
+  // state kabhi confirm screen tak na pahunche.
+  if (next.step === 'confirm' && !isSaneName(next.name, next.product)) {
+    next.step = 'name'; next.name = '';
+    return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
+  }
+  if (next.step === 'confirm' && !isSaneAddress(next.address)) {
+    next.step = 'address'; next.address = '';
+    return { state: next, reply: 'Address thora mukammal likh dein (ghar number, gali/mohalla, sheher), taake delivery mein mushkil na ho.', action: null };
+  }
   return {
     state: next,
     reply: next.step === 'confirm' ? confirmText(next) : askFor(next.step, next),
