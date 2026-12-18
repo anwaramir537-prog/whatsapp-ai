@@ -174,7 +174,7 @@ export default function PlanBanner() {
               ? <>⏳ <b>Free trial</b> chal raha hai — <b>{me.daysLeft} din</b> baqi hain. Sab features khulay hain.</>
               : <>✅ <b>Standard</b> active hai — <b>{me.daysLeft} din</b> baqi hain.</>}
           </div>
-          <button onClick={() => setShowUpgrade(s => !s)} className="px-3 py-1.5 bg-indigo-600 text-white text-sm rounded">Upgrade Now</button>
+          <button onClick={() => setShowUpgrade(s => !s)} className="px-3 py-1.5 bg-indigo-600 text-white text-sm rounded">{me.plan === 'trial' ? 'Upgrade Now' : 'Pro'}</button>
           {upgradePanel}
         </div>
       )}
