@@ -90,7 +90,8 @@ test('do products discuss -> ambiguous follow-up par clarification', () => {
   // Clarification ka jawab: sirf naam
   const r2 = transition(null, 'Kale Suit', { products: PRODUCTS, productContext: r.productContext });
   assert.equal(r2.state.product, 'Kale Suit');
-  assert.equal(r2.state.step, 'quantity');
+  assert.equal(r2.state.quantity, 1); // clarification selection = aik piece, seedha naam
+  assert.equal(r2.state.step, 'name');
 });
 
 test('bot ka apna reply kabhi order intent/confirmation nahi banta', () => {

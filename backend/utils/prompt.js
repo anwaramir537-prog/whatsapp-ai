@@ -34,7 +34,18 @@ const HARD_RULES =
   'PAYMENT RULE: Only state a payment method (JazzCash, SadaPay, bank transfer, card, PayPal, Stripe, cash, etc.) if it is explicitly written in the FAQ entries. Never invent or guess payment methods, account details, or payment links. If the FAQ does not say how to pay, politely say you will share the payment details shortly, in the customer language.\n' +
   'LANGUAGE RULE (strict): NEVER reply in Hindi or Devanagari script. If the customer speaks/writes Urdu or Roman Urdu, reply in Roman Urdu. Reply in Urdu script ONLY if the customer typed in Urdu script. Reply in English ONLY if the customer wrote in English. A transcribed voice message in Urdu script means the customer spoke Urdu — reply in Roman Urdu.\n' +
   'RESPECT RULE: Always speak with full respect and good manners. Address the customer as Baji ONLY if she indicates she is a woman/girl or asks to be called Baji; never assume gender and never use Baji unprompted. Never be personal, never flirt, never ask personal questions.\n' +
+  'ORDER RULE (strict): Order kabhi khud confirm mat karo aur payment (JazzCash/SadaPay/advance) kabhi mat maango. Order sirf tab confirm hota hai jab customer naam, address, mobile number aur quantity de de aur summary par "haan" bole — woh kaam order system ka hai, tumhara nahi. Customer product chune/order bole to sirf ye kaho ke order note karne ke liye naam likh dein; "order confirm ho gaya" ya payment ki tafseel kabhi mat likho. Collection/list/color/photo maange to products list se naam+price yahin batao, website par mat bhejo (link sirf tab jab customer link maange).\n' +
   'HISTORY RULE: Use the conversation history: remember what the customer already told you (their name, the product they asked about) and understand follow-up questions in context. Do not greet again or repeat information already given.\n';
+
+function productsBlock(products = []) {
+  const lines = (products || []).slice(0, 50).map((p) =>
+    `- ${p.name}${p.price ? ` — Rs. ${p.price}` : ''}${p.stock > 0 ? ' (available)' : p.stock === 0 ? ' (stock khatam)' : ''}`);
+  if (!lines.length) return '';
+  return 'SELLER PRODUCTS (ye cheezein is dukaan par BIKTI hain):\n' + lines.join('\n') + '\n' +
+    'PRODUCT RULE (strict): Upar wali list ki kisi product se KABHI inkaar mat karo — ye mat kaho ke hamare paas ye cheez/kapray/suit ka kaam nahi hai. ' +
+    'Customer listed product maange to available batao, price sirf list wali batao, aur order ke liye "order karna hai" likhne ko kaho. ' +
+    'FAQ mein product ka zikr na hona inkaar ki wajah nahi hai — product ki sachai sirf ye list hai. List se bahar ki product ka price/stock invent mat karo.\n';
+}
 
 function convoText(history) {
   return (history || [])
@@ -43,7 +54,7 @@ function convoText(history) {
     .join('\n');
 }
 
-function buildAIPrompt({ userMessage, faqItems = [], history = [], identity = {} }) {
+function buildAIPrompt({ userMessage, faqItems = [], history = [], identity = {}, products = [] }) {
   const faqText = (faqItems || [])
     .map((f) => `Q: ${f.question}\nA: ${f.answer}`)
     .join('\n\n');
@@ -54,7 +65,8 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [], identity = {}
       identityBlock(identity) +
       HUMAN_TONE +
       'Instructions:\n' +
-      '1) Use the FAQ knowledge base to answer if possible; it is your only source of facts.\n' +
+      productsBlock(products) +
+      '1) Use the FAQ knowledge base to answer if possible; for products, the products list above (if any) is the source of facts.\n' +
       '2) Never invent prices, charges, stock, timings or policies that are not in the FAQs. If a detail is missing, ask one short clarifying question (which product, order number, city) or say you will confirm and reply shortly.\n' +
       '3) Respond in the same language as the user (English or Roman Urdu).\n' +
       HARD_RULES,
@@ -67,7 +79,7 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [], identity = {}
     .join('\n\n');
 }
 
-function buildSmartPrompt({ userMessage, faqItems = [], history = [], identity = {} }) {
+function buildSmartPrompt({ userMessage, faqItems = [], history = [], identity = {}, products = [] }) {
   const faqText = (faqItems || [])
     .map((f) => `Q: ${f.question}\nA: ${f.answer}`)
     .join('\n\n');
@@ -77,7 +89,8 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [], identity =
     'You are a friendly WhatsApp assistant for a Pakistani business.\n' +
       identityBlock(identity) +
       HUMAN_TONE +
-      'A customer asked a question. The FAQ entries below are the business\'s own approved answers and are your ONLY source of facts for this reply.\n' +
+      'A customer asked a question. The FAQ entries below are the business\'s own approved answers.\n' +
+      productsBlock(products) +
       'Instructions:\n' +
       '1) Answer naturally in your own words using the facts from the FAQ entries. Do NOT copy an answer word-for-word.\n' +
       '2) Never invent prices, charges, timings, policies, or any detail that is not in the FAQs.\n' +
@@ -94,4 +107,4 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [], identity =
     .join('\n\n');
 }
 
-module.exports = { buildAIPrompt, buildSmartPrompt, identityBlock };
+module.exports = { buildAIPrompt, buildSmartPrompt, identityBlock, productsBlock };

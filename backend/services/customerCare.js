@@ -4,16 +4,20 @@ const Chat = require('../models/Chat');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const { matchProductScored } = require('../utils/productMatch');
+const { catalogReply, colorReply, photoReply, CATALOG, COLOR_Q, PHOTO_Q, EXPLICIT_ORDER } = require('../utils/catalogReply');
 const { isBotEcho, extractQuantity } = require('./orderAgent');
-const { rememberProduct } = require('./productContext');
+const { rememberProduct, resolveContextProduct } = require('./productContext');
 const { STATUS_URDU, extractOrderNumber } = require('../utils/orderTracking');
 
 const HANDOVER = /\b(insan se baat|human|owner se baat|malik se baat|agent se baat|call karein|call karo|banday se baat|real person)\b/i;
 const RESUME_BOT = /\b(bot se baat|ai se baat|bot on|ai on)\b/i;
 const TRACKING = /\b(mera order|order status|order kahan|parcel kahan|delivery kab|order kab|tracking)\b/i;
-const CATALOG = /\b(catalog|catalogue|menu|products dikhayein|product list|sari products|kya kya hai|items dikhayein)\b/i;
 const STOCK_Q = /\b(available hai|stock hai|mil jayega|mil jaye ga|hai kya|available)\b/i;
-
+// Product maangne wale alfaaz, aam spelling variants समेत
+// (2026-12-18 live bug: "kala suit bajo" par bot ne suit se inkaar
+// kar diya — purani order state ne product search rok di thi aur
+// FAQ/AI ne jawab diya).
+const PRODUCT_INTENT = /\b(bajo|bhejo|bhejdo|bhej do|bhej dein|bhej den|chahiye|chahye|chieay|chaiye|mangwana|mangwa|order|book|lena hai|leina hai|price|qeemat|kitne|kitna|available|stock)\b|قیمت|کتنے|بھیج/i;
 
 // Returns { reply, handover? } or null when not handled here.
 async function handleCustomerCare({ userId, contactId, text }) {
@@ -61,31 +65,41 @@ async function handleCustomerCare({ userId, contactId, text }) {
     return { reply: `Aap ke order${num} (${order.product}${order.quantity > 1 ? ` x ${order.quantity}` : ''}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
   }
 
+  const products = await Product.find({ userId }).limit(500).lean();
+  if (products.length) {
+    // Wazeh order = orderFlow ka kaam, price-loop kabhi nahi.
+    if (EXPLICIT_ORDER.test(text)) return null;
+    // Collection/list/color/photo: WhatsApp par hi list, website par
+    // deflection nahi (link sirf tab jab customer link maange).
+    if (COLOR_Q.test(text)) {
+      const contextProduct = resolveContextProduct(chat?.productContext || null, products);
+      return { reply: colorReply(text, products, contextProduct) };
+    }
+    if (PHOTO_Q.test(text)) return { reply: photoReply(text, products) };
+    if (CATALOG.test(text)) return { reply: catalogReply(text, products) };
+  }
   // Active order chal raha ho to product-search beech mein na aye —
   // warna bot price dobara bata kar order bhool jata hai (2026-12-18
   // loop: black suit -> price -> order karna hai -> price -> ...).
   // Order flow hi us message ko sambhale ga.
   const orderActive = chat?.orderState?.step &&
     !['done', 'escalated'].includes(chat.orderState.step);
-  if (orderActive) return null;
+  // Lekin customer wazeh tor par product maange ("kala suit bajo")
+  // to product search pehle chalegi, purani/atki order state ke
+  // bawajood — warna FAQ/AI listed product se inkaar kar deta hai.
+  if (orderActive && !PRODUCT_INTENT.test(text)) return null;
   // Ambiguity clarification ka jawab ("Kale Suit") product-search
   // nahi khaye ga — orderFlow usay chosen product bana kar order
   // aage barhaye ga, warna price-loop ban jata hai (2026-12-18 E2E sim).
   if (chat?.productContext?.awaitingClarification) return null;
 
-  const products = await Product.find({ userId }).limit(500).lean();
   if (products.length) {
-    if (CATALOG.test(text)) {
-      const lines = products.slice(0, 15).map((p) =>
-        `• ${p.name}${p.price ? ` — Rs. ${p.price}` : ''}${p.stock > 0 ? ' (available)' : ' (stock khatam)'}`);
-      return { reply: `Hamari products ye hain:\n${lines.join('\n')}\n\nOrder karne ke liye "order karna hai" likh dein.` };
-    }
     // Smart search + live stock: bilingual matching (black suit =
     // Kale Suit) har seller ki sheet par — utils/productMatch.js.
     const matched = matchProductScored(text, products);
     const best = matched && matched.product;
     const bestScore = matched ? matched.score : 0;
-    if (best && (STOCK_Q.test(text) || bestScore >= 4 || /\b(price|qeemat|kitne|kitna)\b/i.test(text) || /قیمت|کتنے/.test(text))) {
+    if (best && (STOCK_Q.test(text) || PRODUCT_INTENT.test(text) || bestScore >= 4)) {
       const stockLine = best.stock > 0
         ? `Ji haan, ${best.name} available hai${best.stock <= 5 ? `, sirf ${best.stock} piece baqi hain` : ''}.`
         : `Maazrat, ${best.name} ka stock filhal khatam hai.`;
@@ -107,4 +121,4 @@ async function handleCustomerCare({ userId, contactId, text }) {
   return null;
 }
 
-module.exports = { handleCustomerCare, extractOrderNumber, STATUS_URDU };
+module.exports = { handleCustomerCare, extractOrderNumber, STATUS_URDU, catalogReply, colorReply, photoReply, EXPLICIT_ORDER, CATALOG, COLOR_Q, PHOTO_Q };

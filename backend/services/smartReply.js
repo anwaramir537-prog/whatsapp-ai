@@ -3,6 +3,7 @@ const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
 const { getSellerIdentity } = require('./sellerIdentity');
+const Product = require('../models/Product');
 
 // Near-match floor: below the strict FAQ threshold, a best candidate at or
 // above this score is very likely the right topic (e.g. Roman Urdu spelling
@@ -23,12 +24,13 @@ async function rankFAQs(userId, text, limit = 3) {
   }
 }
 
-async function composeFromFAQs({ text, history, ranked, identity }) {
+async function composeFromFAQs({ text, history, ranked, identity, products }) {
   const prompt = buildSmartPrompt({
     userMessage: text,
     faqItems: ranked.map((r) => r.item),
     history,
     identity,
+    products,
   });
   const ai = await askAI({ prompt, system: undefined });
   const txt = (typeof ai === 'string' ? ai : ai.text || '').trim();
@@ -40,6 +42,11 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
   // Seller/dukaan identity so replies greet with the business name and
   // sound like the shop itself. Fail-safe empty inside the loader.
   const identity = await getSellerIdentity(userId);
+  // Seller ki Products list AI ko bhi do — warna FAQ-only prompt
+  // listed product se inkaar kar deta hai (2026-12-18: "kala suit
+  // bajo" -> "hamare paas suit ka kaam nahi hai").
+  let products = [];
+  try { products = await Product.find({ userId }).limit(50).lean(); } catch {}
   const ranked = await rankFAQs(userId, text);
   const best = ranked[0] || null;
 
@@ -49,7 +56,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const confident = best.score >= threshold;
     if (aiEnabled) {
       try {
-        const composed = await composeFromFAQs({ text, history, ranked, identity });
+        const composed = await composeFromFAQs({ text, history, ranked, identity, products });
         return {
           source: confident ? 'faq' : 'ai',
           text: composed.text,
@@ -74,7 +81,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
   const faqItems = await getFAQs(userId, 40);
-  const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity });
+  const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity, products });
   try {
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
