@@ -235,7 +235,11 @@ async function synthesizeTTSAudio(text, opts = {}) {
   // both the paraphrase and the verbatim fallback, so the voice can never
   // read 03115276781 aloud wrong (Nasir, 2026-12-17).
   const sanitized = sanitizeForSpeech(trimmed);
-  const input = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
+  // Paraphrase/verbatim jo bhi aye, aakhri dafa phir sanitize: price
+  // digits mein wapas aa jaye to bhi alfaaz mein badal jaye (4500 wala
+  // ghalat-parhna bug, 2026-12-18).
+  const spoken = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
+  const input = spoken ? sanitizeForSpeech(spoken) : spoken;
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);

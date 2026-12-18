@@ -78,12 +78,12 @@ test('isUsableSpoken: link, empty, non-Urdu and changed amount rejected', () => 
 });
 
 
-test('sanitizeForSpeech: phone variants stripped, amounts preserved (Nasir 2026-12-17)', () => {
+test('sanitizeForSpeech: phone variants stripped, amounts Urdu alfaaz mein (2026-12-18: digits voice ghalat parhti thi)', () => {
   for (const num of ['03115276781', '0311-5276781', '+92 311 5276781', '0311 5276781', '+923115276781']) {
     const out = sanitizeForSpeech(`Demo ke liye ${num} par message karein, price Rs. 999 hai`);
     assert.ok(!out.includes('5276781'), num + ' -> ' + out);
     assert.match(out, /نمبر پیغام میں بھیج دیا ہے/);
-    assert.match(out, /999/);
+    assert.match(out, /نو سو ننانوے روپے/);
     assert.strictEqual(containsPhoneLike(out), false);
   }
 });

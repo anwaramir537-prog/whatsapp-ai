@@ -122,9 +122,12 @@ test('garbage naam/address reject, 2 koshishon par park + alert (WA-524005 bug)'
 
 test('forwarded bot summary naya order nahi banti', () => {
   const summary = 'Order ki tafseel ye hai:\nProduct: stars pe bhejo number\nQuantity: 1\nNaam: nargis baby record airport\nAddress: Shukriya message ke liye\nPhone: 03455101283\n\nKya ye theek hai? Confirm karne ke liye "haan" likh dein';
-  assert.equal(transition(null, summary, { products: PRODUCTS }), null);
+  // Order nahi banta; graceful jawab milta hai taake fallback loop na ho.
+  const r1 = transition(null, summary, { products: PRODUCTS });
+  assert.ok(r1 && !r1.order && r1.action === null && r1.state === null);
   const confirmMsg = 'Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: WA-524005. Hamari team jald hi aap se rabta karegi.';
-  assert.equal(transition(null, confirmMsg, { products: PRODUCTS }), null);
+  const r2 = transition(null, confirmMsg, { products: PRODUCTS });
+  assert.ok(r2 && !r2.order && r2.action === null && r2.state === null);
 });
 
 test('idempotency: confirm ke baad dobara haan/summary par naya order nahi', () => {
