@@ -3,3 +3,27 @@
 @tailwind utilities;
 
 html, body, #root { height: 100%; }
+
+/* Button feedback (Nasir, 2026-12-19): hover/finger colour change,
+   click press animation, clear waiting state. */
+button {
+  transition: filter .15s ease, transform .1s ease, opacity .15s ease, box-shadow .15s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button:not(:disabled):hover { filter: brightness(1.15); transform: translateY(-1px); box-shadow: 0 4px 10px rgba(0,0,0,.18); }
+button:not(:disabled):active { filter: brightness(.92); transform: scale(.96); box-shadow: none; }
+button:focus-visible { outline: 3px solid rgba(22,163,74,.45); outline-offset: 2px; }
+button:disabled { opacity: .65; cursor: wait; transform: none; }
+.btn-spinner {
+  display: inline-block; width: 14px; height: 14px; margin-right: 6px;
+  vertical-align: -2px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.45); border-top-color: #fff;
+  animation: btn-spin .7s linear infinite;
+}
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:not(:disabled):hover, button:not(:disabled):active { transform: none; }
+  .btn-spinner { animation-duration: 1.6s; }
+}
