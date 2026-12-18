@@ -27,7 +27,7 @@ const { listPaymentProofs, confirmPaymentProof, rejectPaymentProof } = require('
 const { startFollowUps } = require('./services/followUp');
 const { listUdhaar, createUdhaar, updateUdhaar, deleteUdhaar, remindNow } = require('./controllers/udhaarController');
 const { startUdhaarReminders } = require('./services/udhaarReminders');
-const { listProducts, createProduct, updateProduct, deleteProduct } = require('./controllers/productsController');
+const { listProducts, createProduct, updateProduct, deleteProduct, productImportUpload, previewProductImport, importProducts } = require('./controllers/productsController');
 const { chatSummary } = require('./controllers/summaryController');
 
 const app = express();
@@ -106,6 +106,8 @@ app.get('/api/products/:userId', authMiddleware, listProducts);
 app.post('/api/products/:userId', authMiddleware, createProduct);
 app.put('/api/products/:userId/:id', authMiddleware, updateProduct);
 app.delete('/api/products/:userId/:id', authMiddleware, deleteProduct);
+app.post('/api/products/:userId/import/preview', authMiddleware, productImportUpload, previewProductImport);
+app.post('/api/products/:userId/import', authMiddleware, productImportUpload, importProducts);
 app.get('/api/chat/summary/:userId/:contactId', authMiddleware, chatSummary);
 
 // Settings routes

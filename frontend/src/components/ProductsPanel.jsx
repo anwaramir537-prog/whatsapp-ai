@@ -6,6 +6,10 @@ export default function ProductsPanel() {
   const [products, setProducts] = useState([])
   const [form, setForm] = useState({ name: '', price: '', stock: '', category: '', keywords: '' })
   const [msg, setMsg] = useState('')
+  const [importFile, setImportFile] = useState(null)
+  const [preview, setPreview] = useState(null)
+  const [importResult, setImportResult] = useState(null)
+  const [importing, setImporting] = useState(false)
 
   const load = async () => {
     try {
@@ -33,6 +37,33 @@ export default function ProductsPanel() {
     try { await api.delete(`/products/${user.id}/${p._id}`); load() } catch {}
   }
 
+  const downloadTemplate = () => {
+    const csv = 'Product Name,Price,Description,Category,Stock,Product Image URL\nKale Suit,2500,"Cotton suit, black colour",Kapray,10,https://example.com/kale-suit.jpg\nSafed Kurta,1800,,Kapray,5,\n'
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = 'wrapai-products-template.csv'; a.click()
+    URL.revokeObjectURL(url)
+  }
+  const doPreview = async (file) => {
+    setImportFile(file); setPreview(null); setImportResult(null)
+    if (!file) return
+    try {
+      const fd = new FormData(); fd.append('file', file)
+      const { data } = await api.post(`/products/${user.id}/import/preview`, fd)
+      setPreview(data)
+    } catch (e) { setMsg(e?.response?.data?.error || 'Preview failed') }
+  }
+  const doImport = async () => {
+    if (!importFile) return
+    setImporting(true)
+    try {
+      const fd = new FormData(); fd.append('file', importFile)
+      const { data } = await api.post(`/products/${user.id}/import`, fd)
+      setImportResult(data); setPreview(null); setImportFile(null); load()
+    } catch (e) { setMsg(e?.response?.data?.error || 'Import failed') }
+    setImporting(false)
+  }
+
   const inp = 'border rounded px-2 py-1 w-full text-sm'
   return (
     <div className="p-4 border rounded bg-white space-y-3">
@@ -45,6 +76,42 @@ export default function ProductsPanel() {
       </div>
       <input className={inp} placeholder="Category / keywords (e.g. suit, kapray, red)" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} />
       <button onClick={add} className="px-3 py-2 bg-indigo-600 text-white rounded">Product Add Karein</button>
+      <div className="border-t pt-3 space-y-2">
+        <div className="font-medium text-sm">Excel / CSV se Products Import</div>
+        <div className="text-xs text-gray-500">.csv ya .xlsx file dein (zyada se zyada 2 MB, 1000 products). Duplicate products skip ho jayenge, purane products overwrite nahi honge.</div>
+        <div className="flex flex-wrap gap-2">
+          <label className="px-3 py-2 bg-emerald-600 text-white rounded cursor-pointer text-sm">
+            Import Products
+            <input type="file" accept=".csv,.xlsx" className="hidden" onChange={(e) => doPreview(e.target.files?.[0])} />
+          </label>
+          <button onClick={downloadTemplate} className="px-3 py-2 border rounded text-sm">Sample Template Download</button>
+        </div>
+        {preview && (
+          <div className="text-sm space-y-2">
+            <div>{preview.validCount} products import ke liye tayyar hain (kul {preview.total} rows).</div>
+            {preview.preview.length > 0 && (
+              <div className="overflow-x-auto border rounded">
+                <table className="w-full text-xs">
+                  <thead><tr className="bg-gray-100 text-left"><th className="p-1">Product Name</th><th className="p-1">Price</th><th className="p-1">Category</th><th className="p-1">Stock</th></tr></thead>
+                  <tbody>{preview.preview.map((p) => (
+                    <tr key={p.row} className="border-t"><td className="p-1">{p.name}</td><td className="p-1">Rs. {p.price}</td><td className="p-1">{p.category}</td><td className="p-1">{p.stock}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+            {preview.errors.map((e, i) => <div key={'e' + i} className="text-xs text-red-600">Row {e.row}: {e.error}</div>)}
+            {preview.duplicates.map((e, i) => <div key={'d' + i} className="text-xs text-amber-600">Row {e.row}: {e.name} — {e.error}</div>)}
+            <button onClick={doImport} disabled={importing || preview.validCount === 0} className="px-3 py-2 bg-indigo-600 text-white rounded disabled:opacity-50">
+              {importing ? 'Import ho raha hai…' : `${preview.validCount} Products Import Karein`}
+            </button>
+          </div>
+        )}
+        {importResult && (
+          <div className="text-sm text-emerald-700">
+            Import mukammal: {importResult.inserted} add hue, {importResult.skipped} duplicate skip, {importResult.failed} fail.
+          </div>
+        )}
+      </div>
       {products.map((p) => (
         <div key={p._id} className="border rounded p-3 text-sm flex items-center justify-between gap-2">
           <div>
