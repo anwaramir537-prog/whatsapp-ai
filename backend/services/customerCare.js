@@ -6,6 +6,7 @@ const Product = require('../models/Product');
 const { matchProductScored } = require('../utils/productMatch');
 const { isBotEcho, extractQuantity } = require('./orderAgent');
 const { rememberProduct } = require('./productContext');
+const { STATUS_URDU, extractOrderNumber } = require('../utils/orderTracking');
 
 const HANDOVER = /\b(insan se baat|human|owner se baat|malik se baat|agent se baat|call karein|call karo|banday se baat|real person)\b/i;
 const RESUME_BOT = /\b(bot se baat|ai se baat|bot on|ai on)\b/i;
@@ -13,13 +14,6 @@ const TRACKING = /\b(mera order|order status|order kahan|parcel kahan|delivery k
 const CATALOG = /\b(catalog|catalogue|menu|products dikhayein|product list|sari products|kya kya hai|items dikhayein)\b/i;
 const STOCK_Q = /\b(available hai|stock hai|mil jayega|mil jaye ga|hai kya|available)\b/i;
 
-const STATUS_URDU = {
-  new: 'aap ka order mil gaya hai aur team usay confirm kar rahi hai',
-  confirmed: 'aap ka order confirm ho chuka hai aur tayyar ho raha hai',
-  shipped: 'aap ka order bhej diya gaya hai, jald pohanch jayega',
-  delivered: 'aap ka order deliver ho chuka hai',
-  cancelled: 'aap ka order cancel ho chuka hai',
-};
 
 // Returns { reply, handover? } or null when not handled here.
 async function handleCustomerCare({ userId, contactId, text }) {
@@ -50,9 +44,18 @@ async function handleCustomerCare({ userId, contactId, text }) {
   }
 
   if (TRACKING.test(text)) {
-    const order = await Order.findOne({ userId, contactId }).sort({ createdAt: -1 }).lean();
+    const wanted = extractOrderNumber(text);
+    // Number diya hai to sirf wohi order, isi customer ka — kisi aur
+    // ka number ho ya ghalat ho, doosra order leak nahi hoga.
+    const order = wanted
+      ? await Order.findOne({ userId, contactId, orderNumber: wanted }).lean()
+      : await Order.findOne({ userId, contactId }).sort({ createdAt: -1 }).lean();
     if (!order) {
-      return { reply: 'Aap ka koi order hamaray paas record mein nahi mila. Agar aap order karna chahen to "order karna hai" likh dein.' };
+      return {
+        reply: wanted
+          ? `Maazrat, order number ${wanted} hamaray record mein nahi mila. Meharbani karke number dobara check karke likh dein, masalan WA-123456.`
+          : 'Aap ka koi order hamaray paas record mein nahi mila. Agar aap order karna chahen to "order karna hai" likh dein.',
+      };
     }
     const num = order.orderNumber ? ` ${order.orderNumber}` : '';
     return { reply: `Aap ke order${num} (${order.product}${order.quantity > 1 ? ` x ${order.quantity}` : ''}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
@@ -104,4 +107,4 @@ async function handleCustomerCare({ userId, contactId, text }) {
   return null;
 }
 
-module.exports = { handleCustomerCare };
+module.exports = { handleCustomerCare, extractOrderNumber, STATUS_URDU };
