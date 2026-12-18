@@ -204,7 +204,7 @@ test('round2: Naam Ok aur address product-jumla reject (2026-12-18 live bug)', (
   const { isSaneName, isSaneAddress } = require('../services/orderAgent');
   assert.equal(isSaneName('Ok', 'Kale suit'), false);
   assert.equal(isSaneName('haan'), false);
-  assert.equal(isSaneName('Ali'), false);
+  assert.equal(isSaneName('Ali'), true);
   assert.equal(isSaneName('Ali Raza', 'Kaala Suit'), true);
   assert.equal(isSaneAddress('Mujhe Kale suit chieay'), false);
   assert.equal(isSaneAddress('House 12, Gali 3, Lahore'), true);
@@ -251,4 +251,42 @@ test('khaali Products list: fresh aur purani state dono par summary kabhi nahi (
   assert.equal(c.action, 'escalate');
   assert.equal(c.order, undefined);
   assert.doesNotMatch(c.reply, /order confirm ho gaya/);
+});
+
+test('soft name: Nargis Baby / Ali / Nargis Bibi qabool, Ok/haan reject (2026-12-18)', () => {
+  const { isSaneName } = require('../services/orderAgent');
+  assert.equal(isSaneName('Nargis Baby', 'Kaala Suit'), true);
+  assert.equal(isSaneName('Ali', 'Kaala Suit'), true);
+  assert.equal(isSaneName('Nargis Bibi', 'Kaala Suit'), true);
+  assert.equal(isSaneName('Ok', 'Kaala Suit'), false);
+  assert.equal(isSaneName('haan', 'Kaala Suit'), false);
+  assert.equal(isSaneName('Ali123', 'Kaala Suit'), false);
+  assert.equal(isSaneName('Kaala Suit', 'Kaala Suit'), false);
+  assert.equal(isSaneName('Shukriya message ke liye confirm kar dein', 'Kaala Suit'), false);
+  // Exact live case: pehle ghalat naam, phir 'nargis baby' — order
+  // address par jaye, park/escalate bilkul na ho.
+  let r = transition(null, '1 kaala suit bhej do', { products: PRODUCTS });
+  assert.equal(r.state.step, 'name');
+  r = transition(r.state, 'nargis record', { products: PRODUCTS });
+  assert.equal(r.state.step, 'name');
+  r = transition(r.state, 'nargis baby', { products: PRODUCTS });
+  assert.equal(r.state.step, 'address');
+  assert.equal(r.state.name, 'nargis baby');
+  assert.equal(r.action, null);
+  assert.equal(r.escalateReason, undefined);
+});
+
+test('soft name: mukhtalif naam qabool, jawab wale alfaaz reject', () => {
+  const { isSaneName } = require('../services/orderAgent');
+  for (const name of ['Ali','Fatima Bibi','Nargis Baby','Ahmed Raza Khan','Fatima','Chotu','Billo Rani','Muhammad Ahmed Raza Khan','Ayesha','Haji Sahib'])
+    assert.equal(isSaneName(name, 'Kaala Suit'), true, name);
+  for (const bad of ['Ok','haan','theek hai','theek','yes','ji','shukriya','order','Ali123','mujhe chahiye'])
+    assert.equal(isSaneName(bad, 'Kaala Suit'), false, bad);
+  // Har naam flow ko address tak le jaye, escalation na ho.
+  for (const name of ['Fatima Bibi','Ahmed Raza Khan','Chotu']) {
+    let r = transition(null, '1 kaala suit bhej do', { products: PRODUCTS });
+    r = transition(r.state, name, { products: PRODUCTS });
+    assert.equal(r.state.step, 'address', name);
+    assert.equal(r.action, null, name);
+  }
 });

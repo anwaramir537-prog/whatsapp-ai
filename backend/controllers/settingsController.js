@@ -1,6 +1,7 @@
 const { connectDB } = require('../db');
 const Settings = require('../models/Settings');
 const { clearSellerIdentityCache } = require('../services/sellerIdentity');
+const { alertDecision } = require('../utils/alertNumber');
 
 exports.getSettings = async (req, res) => {
   try {
@@ -27,7 +28,9 @@ exports.updateSettings = async (req, res) => {
       { upsert: true, new: true }
     ).lean();
     clearSellerIdentityCache(userId);
-    res.json({ settings: { aiEnabled: s.aiEnabled, faqThreshold: s.faqThreshold, alertNumber: s.alertNumber || '', followUpEnabled: s.followUpEnabled !== false, businessName: s.businessName || '', agentEnabled: s.agentEnabled !== false } });
+    const alertWarning = alertDecision({ alertNumber: s.alertNumber, ownNumber: s.connectedNumber }) === 'self'
+      ? 'Alert number wohi hai jis par bot connect hai — alert nahi jayega. Apna doosra personal number likhein.' : '';
+    res.json({ alertWarning, settings: { aiEnabled: s.aiEnabled, faqThreshold: s.faqThreshold, alertNumber: s.alertNumber || '', followUpEnabled: s.followUpEnabled !== false, businessName: s.businessName || '', agentEnabled: s.agentEnabled !== false } });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'update settings failed' });
   }

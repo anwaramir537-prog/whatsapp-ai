@@ -123,6 +123,7 @@ async function initBaileys(userId, io, opts = {}) {
     }
     if (connection === 'open') {
       entry.status = 'connected';
+      try { const own = String(sock.user?.id || '').split('@')[0].split(':')[0]; if (own) Settings.updateOne({ userId: id }, { $set: { connectedNumber: own } }, { upsert: true }).catch(() => {}); } catch {}
       try { sock.sendPresenceUpdate('available').catch(() => {}); } catch {}
       emitUser(io, id, 'wa:status', { status: 'connected', userId: id });
       console.log('✅ WhatsApp Connected (Baileys) userId=', id);
@@ -366,7 +367,7 @@ async function initBaileys(userId, io, opts = {}) {
             await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
           } catch {}
           if (care.handover) {
-            alertSeller({ userId: id, contactId: from, reason: 'Customer insan se baat karna chahta hai. Bot 2 ghantay ke liye chup ho gaya hai, aap khud jawab dein.', customerText: text, sendRaw, force: true }).catch(() => {});
+            alertSeller({ userId: id, contactId: from, reason: 'Customer insan se baat karna chahta hai. Bot 2 ghantay ke liye chup ho gaya hai, aap khud jawab dein.', customerText: text, sendRaw, force: true, ownNumber: sock.user?.id }).catch(() => {});
           }
           return;
         }
@@ -376,7 +377,7 @@ async function initBaileys(userId, io, opts = {}) {
 
       // Seller alert: upset customer / asking for a human.
       if (needsHuman(text)) {
-        alertSeller({ userId: id, contactId: from, reason: 'Customer naraz hai ya insan se baat karna chahta hai.', customerText: text, sendRaw }).catch(() => {});
+        alertSeller({ userId: id, contactId: from, reason: 'Customer naraz hai ya insan se baat karna chahta hai.', customerText: text, sendRaw, ownNumber: sock.user?.id }).catch(() => {});
       }
 
       // Order booking: step-by-step product/name/address collection.
@@ -397,10 +398,10 @@ async function initBaileys(userId, io, opts = {}) {
           } catch {}
           if (flow.order) {
             const o = flow.order;
-            alertSeller({ userId: id, contactId: from, reason: `Naya order ${o.orderNumber || ''}! ${o.product} x ${o.quantity || 1}${o.total ? ` — Rs. ${o.total}` : ''} — ${o.customerName}, ${o.phone || ''}, ${o.address}`, customerText: text, sendRaw, force: true }).catch(() => {});
+            alertSeller({ userId: id, contactId: from, reason: `Naya order ${o.orderNumber || ''}! ${o.product} x ${o.quantity || 1}${o.total ? ` — Rs. ${o.total}` : ''} — ${o.customerName}, ${o.phone || ''}, ${o.address}`, customerText: text, sendRaw, force: true, ownNumber: sock.user?.id }).catch(() => {});
           }
           if (flow.escalate) {
-            alertSeller({ userId: id, contactId: from, reason: flow.escalate, customerText: text, sendRaw, force: true }).catch(() => {});
+            alertSeller({ userId: id, contactId: from, reason: flow.escalate, customerText: text, sendRaw, force: true, ownNumber: sock.user?.id }).catch(() => {});
           }
           return;
         }
@@ -488,7 +489,7 @@ async function initBaileys(userId, io, opts = {}) {
       console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
       // Seller alert: bot had no answer for this customer.
       if (/team.*(confirm|tafseel|rabta|bata)|maloomat nahi|information nahi/i.test(reply.text || '')) {
-        alertSeller({ userId: id, contactId: from, reason: 'Bot ko is sawal ka jawab nahi mila.', customerText: text, sendRaw }).catch(() => {});
+        alertSeller({ userId: id, contactId: from, reason: 'Bot ko is sawal ka jawab nahi mila.', customerText: text, sendRaw, ownNumber: sock.user?.id }).catch(() => {});
       }
       // Try to send TTS voice note (PTT)
       try {
