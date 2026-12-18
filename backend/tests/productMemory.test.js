@@ -51,7 +51,10 @@ test('Kale Suit -> seedha address, address note, quantity poochha jata hai', () 
   });
   assert.equal(r.state.product, 'Kale Suit');
   assert.match(r.state.address, /Lahore/);
+  // House 12 ka 12 quantity nahi — quantity abhi maloom nahi, wohi poochhi jati hai
+  assert.equal(r.state.quantity, null);
   assert.equal(r.state.step, 'quantity');
+  assert.match(r.reply, /Kitni quantity/);
 });
 
 test('Kale Suit -> "actually white suit chahiye" context badal jata hai', () => {
