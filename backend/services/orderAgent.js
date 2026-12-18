@@ -394,8 +394,11 @@ function transition(state, text, { products = [], productContext = null, now = D
           const amb = ambiguousReply(candidates);
           return { ...amb, productContext: { ...productContext, awaitingClarification: true } };
         }
+        // Address ke number (House 12, Gali 3) quantity nahi hain —
+        // seedha address aye to quantity alag se poochhi jati hai.
+        const addressOnly = isSaneAddress(clean) && qtyOnly === null;
         return startFromContext(productContext, products, {
-          quantity: qtyOnly || parsed.quantity,
+          quantity: addressOnly ? null : (qtyOnly || parsed.quantity),
           address: isSaneAddress(clean) ? clean : '',
           now,
         });
