@@ -41,15 +41,16 @@ function isBotEcho(text) { const t = String(text || ''); return BOT_TEXT.test(t)
 
 // Naam/address mein bot-jumlay, sawal ya transcription-garbage aye to
 // qabool nahi — dobara poochho, phir park + seller alert.
-const GARBAGE_PHRASE = /(shukriya message|message ke liye|confirm kar|jawab deta|jawab degi|tafseel|quantity|order number|note kar liya|likh dein|bhej do|bhejo number|stars? pe|record|airport|baby)/i;
-const NAME_STOP = new Set(['baby','record','airport','star','stars','number','product','quantity','address','phone','order','message','shukriya','confirm','tafseel','naam','bhejo','bhej','likh','dein','kya','hai','hoon','deta','deti','wala','wali','team','delivery','parcel','ok','okay','haan','han','nahi','nahin','theek','yes','no','g','ji','bilkul','sahi','acha','achha','mujhe','chahiye','chieay','chahye','suit','kurta','kapray','kapra']);
-// Naam kam az kam 2 alfaaz (masalan Ali Raza). 'Ok'/'haan' jaisa aik
-// lafz jawab kabhi naam nahi (2026-12-18 live bug: Naam 'Ok').
+const GARBAGE_PHRASE = /(shukriya message|message ke liye|confirm kar|jawab deta|jawab degi|tafseel|quantity|order number|note kar liya|likh dein|bhej do|bhejo number|stars? pe|record|airport)/i;
+const NAME_STOP = new Set(['record','airport','star','stars','number','product','quantity','address','phone','order','message','shukriya','confirm','tafseel','naam','bhejo','bhej','likh','dein','kya','hai','hoon','deta','deti','wala','wali','team','delivery','parcel','ok','okay','haan','han','nahi','nahin','theek','yes','no','g','ji','bilkul','sahi','acha','achha','mujhe','chahiye','chieay','chahye','suit','kurta','kapray','kapra']);
+// Naam naram check (2026-12-18): 'Ali', 'Nargis Baby', 'Nargis Bibi'
+// jaisay asal naam qabool. 'Ok'/'haan' jaisa jawab, digits, bot-jumla
+// ya product ka naam kabhi customer ka naam nahi.
 function isSaneName(text, product = '') {
   const t = String(text || '').trim();
-  if (t.length < 5 || t.length > 40 || /\d/.test(t) || GARBAGE_PHRASE.test(t)) return false;
+  if (t.length < 2 || t.length > 60 || /\d/.test(t) || GARBAGE_PHRASE.test(t) || isBotEcho(t)) return false;
   const words = t.toLowerCase().replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 4) return false;
+  if (words.length < 1 || words.length > 5) return false;
   if (words.some((w) => w.length < 2 || NAME_STOP.has(w))) return false;
   const productWords = new Set(String(product || '').toLowerCase().split(/[^a-z]+/).filter(Boolean));
   if (words.some((w) => productWords.has(w))) return false;
