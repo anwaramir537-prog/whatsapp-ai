@@ -20,7 +20,7 @@ const QTY_WORDS = {
   aath: 8, eight: 8, nau: 9, nine: 9, dus: 10, das: 10, ten: 10,
 };
 
-const ORDER_WORDS = /\b(order|book|booking|mangwana|mangwa|bhej)\b|آرڈر|بکنگ/i;
+const ORDER_WORDS = /\b(order|book|booking|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|bhej dein|bhej den|bhej do)\b|آرڈر|بکنگ|بھیج/i;
 const WANT_WORDS = /\b(chahiye|chahye|chieay|chaiye|lena hai|leina hai)\b/i;
 const CANCEL = /\b(cancel|rehne dein|rehne do|nahi chahiye|nahin chahiye|band karein)\b/i;
 const YES = /^(haan|han|ji|yes|theek|theek hai|ok|okay|confirm|bilkul|sahi hai|g)\b/i;
@@ -104,7 +104,7 @@ function extractQuantity(text) {
   return null;
 }
 
-const FILLER = /\b(mujhe|mujhy|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
+const FILLER = /\b(mujhe|mujhy|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
 
 function productHint(text) {
   const hint = String(text || '')
@@ -363,7 +363,7 @@ function transition(state, text, { products = [], productContext = null, now = D
       const chosen = matchProduct(clean, products);
       if (chosen && candidates.some((p) => p.name === chosen.name)) {
         const ctx = rememberProduct(null, chosen, { explicitChange: true, now });
-        return startFromContext(ctx, products, { quantity: parsed.quantity, now });
+        return startFromContext(ctx, products, { quantity: parsed.quantity || 1, now });
       }
     }
 
@@ -371,7 +371,10 @@ function transition(state, text, { products = [], productContext = null, now = D
     // ("actually white suit chahiye" / "2 white suit bhej do").
     if (hintProduct && (parsed.intent || explicitChange || WANT_WORDS.test(clean))) {
       const next = blankState();
+      // "kala suit order karna hai" = aik piece ka wazeh order; quantity
+      // dobara poochh kar loop nahi, seedha naam (2026-12-18 live).
       if (parsed.quantity) next.quantity = parsed.quantity;
+      else if (/\b(order|book|booking|mangwana)\b/i.test(clean)) next.quantity = 1;
       const r = applyProduct(next, parsed.productHint, products);
       const ctx = rememberProduct(productContext, hintProduct, { explicitChange, quantity: parsed.quantity, now });
       if (r.outOfStock) {

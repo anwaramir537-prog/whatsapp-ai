@@ -22,8 +22,17 @@ const SYNONYMS = {
   jamni: ['purple', 'jamni', 'baingani', 'جامنی', 'بینگنی'],
   sunehra: ['golden', 'gold', 'sunehra', 'سنہرا'],
   chandi: ['silver', 'chandi', 'چاندی'],
+  maroon: ['maroon', 'mehroon'],
+  beige: ['beige', 'biscuit'],
+  navy: ['navy'],
+  olive: ['olive', 'mehndi'],
+  ferozi: ['ferozi', 'turquoise', 'aqua'],
+  peach: ['peach', 'aaru'],
   // Kapray (clothing)
   suit: ['suit', 'سوٹ'],
+  lawn: ['lawn', 'lawan', 'لان'],
+  cotton: ['cotton', 'suti'],
+  chiffon: ['chiffon', 'shafoon'],
   kurta: ['kurta', 'kurti', 'کرتا', 'کرتی'],
   kameez: ['kameez', 'qameez', 'قمیض'],
   shalwar: ['shalwar', 'salwar', 'شلوار'],
@@ -143,4 +152,14 @@ function matchProductScored(hint, products) {
   return { product: best, score: scoreProduct(q, best) };
 }
 
-module.exports = { matchProduct, matchProductScored, canonicalTokens, canonicalToken, scoreProduct };
+module.exports = { matchProduct, matchProductScored, canonicalTokens, canonicalToken, scoreProduct, extractColors };
+
+const COLOR_KEYS = ['kala','safed','laal','neela','hara','peela','gulabi','bhoora','slate','narangi','jamni','sunehra','chandi','maroon','beige','navy','olive','ferozi','peach'];
+// Product ke naam/description/keywords mein jo rang waqai darj hain,
+// sirf wohi — rang invent kabhi nahi (2026-12-18: color sawal par bot
+// website bhej deta tha / ghalat product pakra deta tha).
+function extractColors(product) {
+  if (!product) return [];
+  const toks = new Set(canonicalTokens(`${product.name || ''} ${product.description || ''} ${product.keywords || ''}`));
+  return COLOR_KEYS.filter((c) => toks.has(c));
+}
