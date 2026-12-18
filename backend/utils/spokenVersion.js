@@ -27,7 +27,7 @@ function extractAmounts(text) {
     const val = parseFloat(raw);
     if (Number.isFinite(val)) amounts.push(val);
   }
-  return amounts;
+  return amounts.concat(parseUrduNumberWords(t));
 }
 
 function extractDigitTokens(text) {
@@ -131,6 +131,8 @@ function sanitizeForSpeech(text) {
   // Avoid repeating the same phrase back-to-back.
   t = t.replace(/(نمبر پیغام میں بھیج دیا ہے)(\s+\1)+/g, '$1');
   t = t.replace(/(لنک پیغام میں بھیج دیا ہے)(\s+\1)+/g, '$1');
+  // Price/number alfaaz mein — digits voice ghalat parhti hai.
+  t = amountsToUrduWords(t);
   return t;
 }
 
@@ -173,6 +175,53 @@ function isUsableSpoken(original, spoken) {
   return spokenAmountsMatch(original, s);
 }
 
+
+// Number ko Urdu alfaaz mein badlo taake voice price sahi parhe
+// (Nasir 2026-12-18: 4500 ghalat parha jata tha, hansi aati thi).
+// 4500 -> چار ہزار پانچ سو ; 999 -> نو سو ننانوے ; 125000 -> ایک لاکھ پچیس ہزار
+const URDU_WORD_BY_VALUE = {};
+for (const [word, val] of Object.entries(URDU_UNITS)) {
+  if (!(val in URDU_WORD_BY_VALUE)) URDU_WORD_BY_VALUE[val] = word;
+}
+function under1000ToUrdu(n) {
+  const parts = [];
+  const hundreds = Math.floor(n / 100);
+  const rest = n % 100;
+  if (hundreds) parts.push(`${URDU_WORD_BY_VALUE[hundreds]} سو`);
+  if (rest) parts.push(URDU_WORD_BY_VALUE[rest]);
+  return parts.join(' ');
+}
+function numberToUrduWords(num) {
+  let n = Math.round(Number(num));
+  if (!Number.isFinite(n) || n < 0) return String(num);
+  if (n === 0) return URDU_WORD_BY_VALUE[0];
+  const parts = [];
+  const crore = Math.floor(n / 10000000); n %= 10000000;
+  const lakh = Math.floor(n / 100000); n %= 100000;
+  const hazar = Math.floor(n / 1000); n %= 1000;
+  if (crore) parts.push(`${under1000ToUrdu(crore)} کروڑ`);
+  if (lakh) parts.push(`${under1000ToUrdu(lakh)} لاکھ`);
+  if (hazar) parts.push(`${under1000ToUrdu(hazar)} ہزار`);
+  if (n) parts.push(under1000ToUrdu(n));
+  return parts.join(' ');
+}
+
+// Prices/amounts digits mein voice ko kabhi na do: Rs. 4500 -> چار ہزار
+// پانچ سو روپے, aur baqi bare numbers bhi alfaaz mein. Chhoti quantity
+// (1, 2 piece) bhi alfaaz mein theek parhi jati hai.
+function amountsToUrduWords(text) {
+  let t = normalizeDigits(text);
+  t = t.replace(/\b(?:Rs\.?|PKR|rupees?)\s*([\d,]+(?:\.\d+)?)/gi,
+    (m, amt) => `${numberToUrduWords(parseFloat(amt.replace(/,/g, '')))} روپے`);
+  t = t.replace(/([\d,]+(?:\.\d+)?)\s*(?:Rs\.?|PKR|rupees?|روپے)/gi,
+    (m, amt) => `${numberToUrduWords(parseFloat(amt.replace(/,/g, '')))} روپے`);
+  t = t.replace(/\b\d[\d,]*(?:\.\d+)?\b/g, (m) => {
+    const val = parseFloat(m.replace(/,/g, ''));
+    return Number.isFinite(val) ? numberToUrduWords(val) : m;
+  });
+  return t;
+}
+
 module.exports = {
   extractAmounts,
   extractDigitTokens,
@@ -182,4 +231,6 @@ module.exports = {
   isUsableSpoken,
   sanitizeForSpeech,
   containsPhoneLike,
+  numberToUrduWords,
+  amountsToUrduWords,
 };

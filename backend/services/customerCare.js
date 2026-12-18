@@ -3,6 +3,8 @@
 const Chat = require('../models/Chat');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
+const { matchProductScored } = require('../utils/productMatch');
+const { isBotEcho } = require('./orderAgent');
 
 const HANDOVER = /\b(insan se baat|human|owner se baat|malik se baat|agent se baat|call karein|call karo|banday se baat|real person)\b/i;
 const RESUME_BOT = /\b(bot se baat|ai se baat|bot on|ai on)\b/i;
@@ -18,12 +20,11 @@ const STATUS_URDU = {
   cancelled: 'aap ka order cancel ho chuka hai',
 };
 
-function tokens(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
-}
-
 // Returns { reply, handover? } or null when not handled here.
 async function handleCustomerCare({ userId, contactId, text }) {
+  // Bot ki apni bheji baat forward ho to product search/order kabhi
+  // nahi — orderFlow isay sambhale ga (graceful jawab).
+  if (isBotEcho(text)) return null;
   const chat = await Chat.findOne({ userId, contactId }).lean();
   const pausedUntil = chat?.humanHandoverUntil ? new Date(chat.humanHandoverUntil).getTime() : 0;
 
@@ -63,15 +64,12 @@ async function handleCustomerCare({ userId, contactId, text }) {
         `• ${p.name}${p.price ? ` — Rs. ${p.price}` : ''}${p.stock > 0 ? ' (available)' : ' (stock khatam)'}`);
       return { reply: `Hamari products ye hain:\n${lines.join('\n')}\n\nOrder karne ke liye "order karna hai" likh dein.` };
     }
-    // Smart search + live stock: match product name/keywords in the message.
-    const q = new Set(tokens(text));
-    let best = null, bestScore = 0;
-    for (const p of products) {
-      const words = tokens(`${p.name} ${p.category} ${p.keywords}`);
-      const score = words.filter((w) => q.has(w)).length;
-      if (score > bestScore) { bestScore = score; best = p; }
-    }
-    if (best && bestScore >= 1 && (STOCK_Q.test(text) || bestScore >= 2 || /\b(price|qeemat|kitne)\b/i.test(text))) {
+    // Smart search + live stock: bilingual matching (black suit =
+    // Kale Suit) har seller ki sheet par — utils/productMatch.js.
+    const matched = matchProductScored(text, products);
+    const best = matched && matched.product;
+    const bestScore = matched ? matched.score : 0;
+    if (best && (STOCK_Q.test(text) || bestScore >= 4 || /\b(price|qeemat|kitne|kitna)\b/i.test(text) || /قیمت|کتنے/.test(text))) {
       const stockLine = best.stock > 0
         ? `Ji haan, ${best.name} available hai${best.stock <= 5 ? `, sirf ${best.stock} piece baqi hain` : ''}.`
         : `Maazrat, ${best.name} ka stock filhal khatam hai.`;

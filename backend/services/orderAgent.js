@@ -11,6 +11,8 @@
 //   transition() returns action 'escalate' so the seller is alerted.
 // - Incomplete details are re-asked, never guessed.
 
+const { matchProduct } = require('../utils/productMatch');
+
 const QTY_WORDS = {
   ek: 1, aik: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4,
   four: 4, paanch: 5, panch: 5, five: 5, chhe: 6, six: 6, saat: 7, seven: 7,
@@ -26,8 +28,9 @@ const STATUS_QUERY = /\b(mera order|order status|order kahan|parcel kahan|delive
 
 // Bot ki apni bheji hui summary/confirmation customer forward/paste kar
 // de to woh NAYA order nahi hai (2026-12-18 bug ki jad).
-const BOT_TEXT = /(order ki tafseel ye hai|mubarak ho! aap ka order confirm|confirm karne ke liye ["']?haan|aap ka order number hai\s*:\s*WA-|product\s*:[^\n]*\n\s*quantity\s*:|bohat shukriya! .* note kar liya\. ab apna naam)/i;
-function isBotEcho(text) { return BOT_TEXT.test(String(text || '')); }
+const BOT_TEXT = /(order ki tafseel ye hai|mubarak ho! aap ka order confirm|confirm karne ke liye ["']?haan|aap ka order number hai\s*:\s*WA-|product\s*:[^\n]*\n\s*quantity\s*:|bohat shukriya! .* note kar liya\. ab apna naam|ji haan,? .* available hai|order karne ke liye ["']?order karna hai["']? likh dein|hamari list mein nahi mila|ye product hamari list mein samajh nahi aya|shukriya message ke liye|availability main hamari team se confirm|team jald aap se rabta karegi|main hamari team ko bata deta hun|stock filhal khatam hai|hamari products ye hain|is ki price rs\.?\s*[\d,]+ hai)/i;
+const BOT_TEXT_URDU = /(جی ہاں.*اویلیبل|لسٹ میں نہیں ملا|شکریہ پیغام کے لیے|ٹیم.*رابطہ کرے گی|آرڈر کرنے کے لیے.*لکھ دیں|اس کی پرائز|اسٹاک.*ختم ہے)/;
+function isBotEcho(text) { const t = String(text || ''); return BOT_TEXT.test(t) || BOT_TEXT_URDU.test(t); }
 
 // Naam/address mein bot-jumlay, sawal ya transcription-garbage aye to
 // qabool nahi — dobara poochho, phir park + seller alert.
@@ -115,25 +118,6 @@ function parseOrderIntent(text) {
     ORDER_WORDS.test(t) ||
     (WANT_WORDS.test(t) && (quantity !== null || hint.length >= 3) && !/\b(price|qeemat|rate|maloomat|info)\b/i.test(t));
   return { intent, quantity, productHint: intent ? hint : '' };
-}
-
-function tokens(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
-}
-
-// Match against the seller's own product list only. Ambiguous tie -> null,
-// so the agent asks instead of guessing.
-function matchProduct(hint, products) {
-  if (!hint || !Array.isArray(products) || !products.length) return null;
-  const q = new Set(tokens(hint));
-  let best = null, bestScore = 0, tied = false;
-  for (const p of products) {
-    const words = tokens(`${p.name} ${p.category || ''} ${p.keywords || ''}`);
-    const score = words.filter((w) => q.has(w)).length;
-    if (score > bestScore) { best = p; bestScore = score; tied = false; }
-    else if (score === bestScore && score > 0) tied = true;
-  }
-  return best && bestScore >= 1 && !tied ? best : null;
 }
 
 // Pakistani mobile har aam format mein qabool karo (Nasir live bug
@@ -299,12 +283,17 @@ function transition(state, text, { products = [] } = {}) {
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
   // confirm ke baad dobara "haan"/summary par order dobara confirm
   // nahi hota, naam/address dobara nahi poochha jata.
-  if (isBotEcho(clean)) {
+  // Naam/address/phone lete waqt bot-jumla aye to woh garbage input hai:
+  // neeche validation usay reject/park kare gi, echo-jawab nahi.
+  const collecting = active && ['name', 'address', 'phone', 'quantity'].includes(state.step);
+  if (isBotEcho(clean) && !collecting) {
     if (state && state.step === 'done' && state.lastOrderNumber) {
       return { state, reply: `Ji, aap ka order pehle hi confirm hai. Order number: ${state.lastOrderNumber}. Hamari team jald rabta karegi. Shukriya!`, action: null };
     }
     if (active) return { state, reply: 'Ji, tafseel note hai. Meharbani karke sirf apni maloomat likh dein.', action: null };
-    return null;
+    // Bot ki apni baat forward hui hai — naya order nahi, fallback loop
+    // bhi nahi. Seedha poochho customer ko kya chahiye.
+    return { state: null, reply: 'Ji, main hazir hun. Aap ko konsi cheez chahiye? Product ka naam likh dein, main price aur availability bata deta hun.', action: null };
   }
   if (state && state.step === 'done' && YES.test(clean) && clean.split(/\s+/).length <= 3) {
     return { state, reply: state.lastOrderNumber ? `Ji, aap ka order pehle hi confirm hai. Order number: ${state.lastOrderNumber}. Shukriya!` : 'Ji, shukriya!', action: null };
