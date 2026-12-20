@@ -5,6 +5,7 @@ const {
   synthesizeTTSAudio,
   buildVoxoraRequest,
   resolveVoxoraLanguage,
+  prepareVoxoraText,
   isWavBuffer,
   convertWavToOpus,
   VOXORA_DEFAULT_VOICE,
@@ -23,9 +24,36 @@ function makeWav() {
   return r.stdout;
 }
 
-test('resolveVoxoraLanguage: Urdu script -> ur, Roman Urdu -> roman-ur', () => {
+test('resolveVoxoraLanguage: always Pakistani Urdu (ur), never roman-ur', () => {
   assert.strictEqual(resolveVoxoraLanguage('کالا سوٹ چار ہزار پانچ سو روپے کا ہے'), 'ur');
-  assert.strictEqual(resolveVoxoraLanguage('kala suit chaar hazaar paanch so rupay ka hai'), 'roman-ur');
+  assert.strictEqual(resolveVoxoraLanguage('kala suit chaar hazaar paanch so rupay ka hai'), 'ur');
+});
+
+test('prepareVoxoraText: Roman Urdu reply becomes Urdu script, no Latin left', () => {
+  const out = prepareVoxoraText(
+    'Assalam o Alaikum, kala suit chaar hazaar paanch so rupay ka hai. ' +
+    'Aap ka order confirm ho gaya hai, order number aik do teen hai. Shukriya.'
+  );
+  assert.strictEqual(
+    out,
+    'السلام علیکم، کالا سوٹ چار ہزار پانچ سو روپے کا ہے۔ ' +
+    'آپ کا آرڈر کنفرم ہو گیا ہے، آرڈر نمبر ایک دو تین ہے۔ شکریہ۔'
+  );
+  assert.ok(!/[A-Za-z]/.test(out), 'Latin letters remain: ' + out);
+});
+
+test('prepareVoxoraText: price digits and order number become Urdu words', () => {
+  const out = prepareVoxoraText('Kala suit Rs. 4500 ka hai. Order number: WA-123456. Shukriya!');
+  assert.ok(out.includes('چار ہزار پانچ سو روپے'), out);
+  assert.ok(out.includes('آرڈر نمبر ایک دو تین چار پانچ چھ'), out);
+  assert.ok(!/[A-Za-z0-9]/.test(out), 'Latin/digits remain: ' + out);
+});
+
+test('buildVoxoraRequest: Roman Urdu input sent as Urdu script + language ur', () => {
+  const body = buildVoxoraRequest('Ji bilkul, ye product available hai. Delivery do se teen din mein ho jayegi.', {});
+  assert.strictEqual(body.language, 'ur');
+  assert.ok(!/[A-Za-z]/.test(body.text), body.text);
+  assert.ok(body.text.includes('دستیاب'), body.text);
 });
 
 test('buildVoxoraRequest: default voice, wav, speed clamped to Voxora range', () => {
@@ -103,6 +131,9 @@ test('ElevenLabs failure (credits) falls back to Voxora', { skip: !hasFfmpeg && 
   const body = JSON.parse(voxoraCall.opts.body);
   assert.strictEqual(body.output_format, 'wav');
   assert.strictEqual(body.voice_id, VOXORA_DEFAULT_VOICE);
+  assert.strictEqual(body.language, 'ur');
+  assert.ok(!/[A-Za-z]/.test(body.text), 'Roman Urdu reached Voxora: ' + body.text);
+  assert.ok(body.text.includes('کالا سوٹ'), body.text);
 });
 
 test('Voxora-only (no ElevenLabs key) speaks directly', { skip: !hasFfmpeg && 'ffmpeg not on PATH' }, async () => {
