@@ -53,3 +53,8 @@ services:
 
       - key: DEEPSEEK_API_KEY
         value: ""
+
+      # Voxora AI voice fallback (Nasir's own Urdu voice engine) -
+      # set in Render dashboard, never commit the value
+      - key: VOXORA_API_KEY
+        sync: false

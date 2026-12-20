@@ -1,11 +1,16 @@
-const fetch = global.fetch || require('node-fetch');
+const { spawn } = require('child_process');
+// Dynamic lookup so tests can stub global.fetch; node-fetch is only a
+// fallback for runtimes without a global fetch.
+const fetch = (...args) => (global.fetch || require('node-fetch'))(...args);
 const { buildSpokenMessages, isUsableSpoken, sanitizeForSpeech } = require('../utils/spokenVersion');
 
 // Voice-note TTS for WhatsApp replies.
-// Provider: ElevenLabs (natural human voice) when ELEVENLABS_API_KEY is set,
-// otherwise OpenAI when OPENAI_API_KEY is set. TTS_PROVIDER can force either
-// ("elevenlabs" or "openai"). Throws when no provider is configured — the
-// caller treats voice notes as best-effort.
+// Provider order: ElevenLabs (Nasir's cloned voice) first; on any failure
+// (e.g. credits exhausted) Voxora — Nasir's own Urdu voice engine — when
+// VOXORA_API_KEY is set; then OpenAI when OPENAI_API_KEY is set.
+// TTS_PROVIDER can force one ("elevenlabs", "voxora" or "openai").
+// Throws when no provider is configured — the caller treats voice notes
+// as best-effort.
 
 const ELEVENLABS_DEFAULT_VOICE = '21m00Tcm4TlvDq8ikWAM'; // premade voice "Rachel" — override with ELEVENLABS_VOICE_ID
 const MAX_TTS_CHARS = 1000;
@@ -206,6 +211,109 @@ async function synthesizeWithElevenLabs(text) {
   throw lastErr;
 }
 
+// Voxora AI — Nasir's own voice engine (github.com/anwaramir537-prog/
+// VOXORA-AI, self-hosted Piper Urdu; Nasir passed its Urdu sample
+// 2026-12-20: "Insan jainsi ha yar", price/order-number line "Pass ha").
+// API: POST {VOXORA_API_BASE}/audio/speech, Bearer VOXORA_API_KEY,
+// body {text, voice_id, language, output_format:"wav", speed}.
+// Response is a WAV binary; WhatsApp voice notes need ogg/opus, so the
+// WAV is converted with ffmpeg (FFMPEG_PATH env, else "ffmpeg" on PATH).
+const VOXORA_DEFAULT_BASE = 'https://voxora-ai-eight.vercel.app/v1';
+const VOXORA_DEFAULT_VOICE = 'ur_PK-fasih-medium'; // male Urdu voice; VOXORA_VOICE_ID overrides
+
+function resolveVoxoraLanguage(text) {
+  // Urdu script is what Voxora pronounces best (its docs recommend it);
+  // Roman Urdu input goes as roman-ur so the engine can handle it.
+  return /[\u0600-\u06FF]/.test(String(text || '')) ? 'ur' : 'roman-ur';
+}
+
+function buildVoxoraRequest(text, env = process.env) {
+  let speed = parseFloat(env.VOXORA_TTS_SPEED);
+  if (!Number.isFinite(speed)) speed = 1.0;
+  speed = Math.min(1.2, Math.max(0.7, speed)); // Voxora accepts 0.7-1.2
+  return {
+    text,
+    voice_id: String(env.VOXORA_VOICE_ID || '').trim() || VOXORA_DEFAULT_VOICE,
+    language: resolveVoxoraLanguage(text),
+    output_format: 'wav',
+    speed,
+  };
+}
+
+function isWavBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length > 44 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE';
+}
+
+// WAV -> ogg/opus via ffmpeg stdin/stdout pipes (no temp files).
+// 48kHz mono 64kbps matches a WhatsApp voice note.
+function convertWavToOpus(wavBuffer, env = process.env) {
+  const ffmpegPath = String(env.FFMPEG_PATH || '').trim() || 'ffmpeg';
+  return new Promise((resolve, reject) => {
+    const proc = spawn(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'wav', '-i', 'pipe:0',
+      '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1',
+      '-f', 'ogg', 'pipe:1',
+    ]);
+    const chunks = [];
+    let stderr = '';
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      reject(new Error('ffmpeg wav->opus conversion timed out'));
+    }, 30000);
+    proc.stdout.on('data', (d) => chunks.push(d));
+    proc.stderr.on('data', (d) => { stderr += d; });
+    proc.on('error', (e) => {
+      clearTimeout(timer);
+      reject(new Error(`ffmpeg not available for Voxora wav->opus conversion: ${e.message}`));
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      const out = Buffer.concat(chunks);
+      if (code !== 0 || out.length === 0) {
+        reject(new Error(`ffmpeg wav->opus conversion failed (exit ${code}): ${stderr.trim().slice(0, 300)}`));
+        return;
+      }
+      resolve(out);
+    });
+    proc.stdin.on('error', () => {}); // EPIPE surfaces via close/error
+    proc.stdin.end(wavBuffer);
+  });
+}
+
+async function synthesizeWithVoxora(text) {
+  const apiKey = process.env.VOXORA_API_KEY;
+  if (!apiKey) throw new Error('VOXORA_API_KEY missing');
+  const base = (String(process.env.VOXORA_API_BASE || '').trim() || VOXORA_DEFAULT_BASE).replace(/\/+$/, '');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  let r;
+  try {
+    r = await fetch(`${base}/audio/speech`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify(buildVoxoraRequest(text)),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!r.ok) {
+    let err;
+    try { err = await r.json(); } catch {}
+    throw new Error(err?.error?.message || r.statusText || 'voxora tts request failed');
+  }
+  const wav = Buffer.from(await r.arrayBuffer());
+  if (!isWavBuffer(wav)) throw new Error('voxora tts response was not a WAV file');
+  const opus = await convertWavToOpus(wav);
+  console.log('Voxora TTS used (wav->opus,', wav.length, '->', opus.length, 'bytes)');
+  return opus;
+}
+
 async function synthesizeWithOpenAI(text) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('OPENAI_API_KEY missing');
@@ -243,9 +351,29 @@ async function synthesizeTTSAudio(text, opts = {}) {
   if (!input) throw new Error('nothing to speak');
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
+  if (provider === 'voxora') return synthesizeWithVoxora(input);
   if (provider === 'elevenlabs' || process.env.ELEVENLABS_API_KEY) {
     try {
       return await synthesizeWithElevenLabs(input);
+    } catch (e) {
+      // ElevenLabs credits exhausted (2026-12-19) must not silence the
+      // voice note: fall back to Nasir's own Voxora engine, then OpenAI.
+      console.warn('ElevenLabs TTS exhausted/failed, trying fallback:', e?.message || e);
+      if (process.env.VOXORA_API_KEY) {
+        try {
+          return await synthesizeWithVoxora(input);
+        } catch (voxErr) {
+          console.warn('Voxora TTS fallback failed:', voxErr?.message || voxErr);
+          if (!process.env.OPENAI_API_KEY) throw voxErr;
+        }
+      }
+      if (process.env.OPENAI_API_KEY) return synthesizeWithOpenAI(input);
+      throw e;
+    }
+  }
+  if (process.env.VOXORA_API_KEY) {
+    try {
+      return await synthesizeWithVoxora(input);
     } catch (e) {
       if (process.env.OPENAI_API_KEY) return synthesizeWithOpenAI(input);
       throw e;
@@ -254,4 +382,4 @@ async function synthesizeTTSAudio(text, opts = {}) {
   return synthesizeWithOpenAI(input);
 }
 
-module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel, ELEVENLABS_OUTPUT_FORMATS };
+module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel, ELEVENLABS_OUTPUT_FORMATS, buildVoxoraRequest, resolveVoxoraLanguage, isWavBuffer, convertWavToOpus, synthesizeWithVoxora, VOXORA_DEFAULT_BASE, VOXORA_DEFAULT_VOICE };
