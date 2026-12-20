@@ -3,6 +3,7 @@ const { spawn } = require('child_process');
 // fallback for runtimes without a global fetch.
 const fetch = (...args) => (global.fetch || require('node-fetch'))(...args);
 const { buildSpokenMessages, isUsableSpoken, sanitizeForSpeech } = require('../utils/spokenVersion');
+const { romanUrduToUrduScript } = require('../utils/romanUrduToUrduScript');
 
 // Voice-note TTS for WhatsApp replies.
 // Provider order: ElevenLabs (Nasir's cloned voice) first; on any failure
@@ -33,9 +34,13 @@ function trimForSpeech(text) {
 // TTS pronounces it with Urdu phonetics. Best-effort: any failure, or text
 // that is already Urdu script, falls back to the original text.
 async function toUrduScript(text) {
-  if (/[\u0600-\u06FF]/.test(text)) return text;
+  // Already pure Urdu script: keep. Mixed Urdu+Latin still needs the
+  // Latin words converted (Voxora misreads Roman Urdu — Nasir 2026-12-20).
+  if (/[\u0600-\u06FF]/.test(text) && !/[A-Za-z]/.test(text)) return text;
   const key = process.env.GROQ_API_KEY;
-  if (!key) return text;
+  // No AI converter available: deterministic local Roman Urdu -> Urdu
+  // script conversion, so voice text is never left in Roman Urdu.
+  if (!key) return romanUrduToUrduScript(text);
   try {
     const model = process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b';
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -57,11 +62,11 @@ async function toUrduScript(text) {
       }),
     });
     const j = await r.json();
-    if (!r.ok) return text;
+    if (!r.ok) return romanUrduToUrduScript(text);
     const out = (j?.choices?.[0]?.message?.content || '').trim();
-    return out || text;
+    return out ? romanUrduToUrduScript(out) : romanUrduToUrduScript(text);
   } catch {
-    return text;
+    return romanUrduToUrduScript(text);
   }
 }
 
@@ -221,10 +226,28 @@ async function synthesizeWithElevenLabs(text) {
 const VOXORA_DEFAULT_BASE = 'https://voxora-ai-eight.vercel.app/v1';
 const VOXORA_DEFAULT_VOICE = 'ur_PK-fasih-medium'; // male Urdu voice; VOXORA_VOICE_ID overrides
 
-function resolveVoxoraLanguage(text) {
-  // Urdu script is what Voxora pronounces best (its docs recommend it);
-  // Roman Urdu input goes as roman-ur so the engine can handle it.
-  return /[\u0600-\u06FF]/.test(String(text || '')) ? 'ur' : 'roman-ur';
+function resolveVoxoraLanguage() {
+  // Always Pakistani Urdu: prepareVoxoraText converts Roman Urdu to
+  // Urdu script first. Nasir live test 2026-12-20: Voxora does not
+  // pronounce Roman Urdu (roman-ur) correctly, Urdu script passed.
+  return 'ur';
+}
+
+const URDU_DIGIT_WORDS = ['صفر', 'ایک', 'دو', 'تین', 'چار', 'پانچ', 'چھ', 'سات', 'آٹھ', 'نو'];
+
+// Final Voxora text preparation, applied no matter which upstream path
+// produced the reply: order numbers digit-by-digit in Urdu words,
+// prices/amounts as Urdu words (sanitizeForSpeech), Roman Urdu converted
+// to Urdu script. Result contains no Latin letters.
+function prepareVoxoraText(text) {
+  let t = String(text || '');
+  const digitsToWords = (digits) => digits.split('').map((d) => URDU_DIGIT_WORDS[Number(d)]).join(' ');
+  t = t.replace(/\bWA-(\d+)\b/gi, (m, d) => `آرڈر نمبر ${digitsToWords(d)}`);
+  t = t.replace(/\border\s*(?:number|no\.?|#)\s*:?\s*(\d+)\b/gi,
+    (m, d) => `آرڈر نمبر ${digitsToWords(d)}`);
+  t = sanitizeForSpeech(t);
+  t = romanUrduToUrduScript(t);
+  return t;
 }
 
 function buildVoxoraRequest(text, env = process.env) {
@@ -232,7 +255,7 @@ function buildVoxoraRequest(text, env = process.env) {
   if (!Number.isFinite(speed)) speed = 1.0;
   speed = Math.min(1.2, Math.max(0.7, speed)); // Voxora accepts 0.7-1.2
   return {
-    text,
+    text: prepareVoxoraText(text),
     voice_id: String(env.VOXORA_VOICE_ID || '').trim() || VOXORA_DEFAULT_VOICE,
     language: resolveVoxoraLanguage(text),
     output_format: 'wav',
@@ -382,4 +405,4 @@ async function synthesizeTTSAudio(text, opts = {}) {
   return synthesizeWithOpenAI(input);
 }
 
-module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel, ELEVENLABS_OUTPUT_FORMATS, buildVoxoraRequest, resolveVoxoraLanguage, isWavBuffer, convertWavToOpus, synthesizeWithVoxora, VOXORA_DEFAULT_BASE, VOXORA_DEFAULT_VOICE };
+module.exports = { synthesizeTTSAudio, buildVoiceSettings, buildElevenLabsRequest, elevenLabsModelAttempts, resolveElevenLabsModel, isUrduCapableModel, ELEVENLABS_OUTPUT_FORMATS, buildVoxoraRequest, resolveVoxoraLanguage, prepareVoxoraText, isWavBuffer, convertWavToOpus, synthesizeWithVoxora, VOXORA_DEFAULT_BASE, VOXORA_DEFAULT_VOICE };
