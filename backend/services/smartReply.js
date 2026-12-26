@@ -1,30 +1,53 @@
-const { getFAQs, getFAQsCached, matchScore, cleanAnswer } = require('./faq');
+const { getFAQs, getFAQsCached, rankFAQItems, cleanAnswer } = require('./faq');
 const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
 const { getSellerIdentity } = require('./sellerIdentity');
 const Product = require('../models/Product');
 
-// Near-match floor: below the strict FAQ threshold, a best candidate at or
-// above this score is very likely the right topic (e.g. Roman Urdu spelling
-// variants like "kaisa karon" vs "kaise karun"), so let the AI answer from it
-// instead of missing the FAQ entirely.
-const NEAR_MATCH_FLOOR = 0.12;
+// Universal dynamic FAQ reply (2026-12-26 master prompt).
+// Wrap AI multi-tenant SaaS hai: jawab sirf usi seller ke uploaded
+// FAQ/products se banta hai jis ka customer message hai. Koi sample
+// dataset, price ya business naam code mein hardcode nahi.
+//
+// Root cause jo Chat Test mein ek-line rate hue jawab de raha tha:
+// stored-answer path sirf tab chalta tha jab AI compose fail ho
+// (quota/rate-limit/provider down) — aur woh ek hi stored line
+// bhejta tha. Ab AI fail ho to relevant entries ke facts mila kar
+// mukammal jawab banta hai, ek line kabhi nahi.
 
-async function rankFAQs(userId, text, limit = 12) {
+const RELEVANT_FLOOR = 0.12;
+
+async function rankFAQs(userId, text, history, limit = 12, deps = {}) {
   try {
-    const items = await getFAQsCached(userId, { limit: 1000 });
-    return (items || [])
-      .map((it) => ({ item: it, score: matchScore(text, it.question) + 0.35 * matchScore(text, it.answer || '') }))
-      .filter((r) => r.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+    const load = deps.loadFAQs || ((id) => getFAQsCached(id, { limit: 1000 }));
+    const items = await load(userId);
+    return rankFAQItems(items || [], text, { limit, history });
   } catch {
     return [];
   }
 }
 
-async function composeFromFAQs({ text, history, ranked, identity, products }) {
+// AI down ho to deterministic multi-fact jawab: top relevant entries
+// ke jawab saaf kar ke jodo. Ek hi entry mile to bhi agla step
+// poochho taake jawab ek-line rata hua na lage. Fact sirf seller ke
+// data se — kuch invent nahi hota.
+function composeStoredFacts(ranked, text) {
+  const seen = new Set();
+  const facts = [];
+  for (const r of ranked) {
+    if (r.score < 0.3) continue;
+    const a = cleanAnswer(r.item?.answer || '');
+    const key = a.toLowerCase();
+    if (a && !seen.has(key)) { seen.add(key); facts.push(a); }
+    if (facts.length >= 3) break;
+  }
+  if (!facts.length) return '';
+  const body = facts.map((f) => (/[.!?؟]$/.test(f) ? f : f + '.')).join(' ');
+  return body + ' Aur kuch maloom karna hai to bata dein, main hazir hoon.';
+}
+
+async function composeFromFAQs({ text, history, ranked, identity, products, deps }) {
   const prompt = buildSmartPrompt({
     userMessage: text,
     faqItems: ranked.map((r) => r.item),
@@ -32,14 +55,19 @@ async function composeFromFAQs({ text, history, ranked, identity, products }) {
     identity,
     products,
   });
-  let ai = await askAI({ prompt, system: undefined });
+  const ask = deps.askAI || askAI;
+  let ai = await ask({ prompt, system: undefined });
   let txt = cleanAnswer((typeof ai === 'string' ? ai : ai.text || '').trim());
   const stored = ranked.map((r) => cleanAnswer(r.item?.answer || '').toLowerCase());
-  // PDF parh kar jawab: stored line verbatim ya ek-line rata jawab qabool
-  // nahi — AI ko ek dafa phir kaho ke apne alfaaz mein mukammal jawab de.
+  // Stored line verbatim ya ek-line rata jawab qabool nahi — AI ko
+  // ek dafa phir kaho ke knowledge parh kar apne alfaaz mein
+  // mukammal jawab de, har sawal ka jawab ek saath.
   if (txt && (stored.includes(txt.toLowerCase()) || txt.length < 60)) {
     try {
-      const retry = await askAI({ prompt: prompt + '\n\nIMPORTANT: Pichla jawab stored line ki copy / bohat chhota tha. Ab knowledge pack parh kar APNE alfaaz mein 2-4 lines ka mukammal jawab do: customer ke har sawal ka jawab, sahi specific price (generic starting price nahi agar type bata diya hai), demo/agla step jahan knowledge mein ho, aakhir mein business ka naam poochho. Koi line copy mat karo.', system: undefined });
+      const retry = await ask({
+        prompt: prompt + '\n\nIMPORTANT: Pichla jawab stored line ki copy / bohat chhota tha. Ab knowledge pack parh kar APNE alfaaz mein 2-4 lines ka mukammal jawab do: customer ke har sawal ka jawab, sirf knowledge wale facts, koi line copy mat karo, aakhir mein halka sa follow-up sawal.',
+        system: undefined,
+      });
       const retryTxt = cleanAnswer((typeof retry === 'string' ? retry : retry.text || '').trim());
       if (retryTxt && !stored.includes(retryTxt.toLowerCase())) { txt = retryTxt; ai = retry; }
     } catch {}
@@ -48,75 +76,66 @@ async function composeFromFAQs({ text, history, ranked, identity, products }) {
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
 
-async function smartReply({ userId, text, history = [], aiEnabled = true, threshold = 0.42 }) {
-  // Seller/dukaan identity so replies greet with the business name and
-  // sound like the shop itself. Fail-safe empty inside the loader.
-  const identity = await getSellerIdentity(userId);
-  // Seller ki Products list AI ko bhi do — warna FAQ-only prompt
-  // listed product se inkaar kar deta hai (2026-12-18: "kala suit
-  // bajo" -> "hamare paas suit ka kaam nahi hai").
-  let products = [];
-  try { products = await Product.find({ userId }).limit(50).lean(); } catch {}
-  const ranked = await rankFAQs(userId, text);
-  const best = ranked[0] || null;
+async function smartReply({ userId, text, history = [], aiEnabled = true, threshold = 0.42, deps = {} }) {
+  const identity = deps.identity || await getSellerIdentity(userId);
+  let products = deps.products;
+  if (!products) {
+    products = [];
+    try { products = await Product.find({ userId }).limit(50).lean(); } catch {}
+  }
+  const ranked = await rankFAQs(userId, text, history, 12, deps);
+  const relevant = ranked.filter((r) => r.score >= RELEVANT_FLOOR);
+  const best = relevant[0] || null;
 
-  // 1) FAQ found (confident or near match): compose a natural, human-style
-  //    answer from the FAQ facts instead of copying the stored text as-is.
-  if (best) {
-    const confident = best.score >= threshold;
-    if (aiEnabled) {
-      try {
-        const composed = await composeFromFAQs({ text, history, ranked, identity, products });
-        return {
-          source: confident ? 'faq' : 'ai',
-          text: composed.text,
-          score: best.score,
-          faqId: best.item?._id ? String(best.item._id) : null,
-          faqQuestion: best.item?.question || '',
-          provider: composed.provider,
-        };
-      } catch (e) {
-        console.warn('Smart compose failed, falling back:', e?.message || e);
+  // 1) Relevant seller data mila: AI usi knowledge se apne alfaaz
+  //    mein jawab banaye (multiple intents + follow-up context
+  //    retrieval mein shamil hain).
+  if (best && aiEnabled) {
+    try {
+      const composed = await composeFromFAQs({ text, history, ranked: relevant, identity, products, deps });
+      return {
+        source: best.score >= threshold ? 'faq' : 'ai',
+        text: composed.text,
+        score: best.score,
+        faqId: best.item?._id ? String(best.item._id) : null,
+        faqQuestion: best.item?.question || '',
+        provider: composed.provider,
+      };
+    } catch (e) {
+      console.warn('Smart compose failed, stored-facts fallback:', e?.message || e);
+      const facts = composeStoredFacts(relevant, text);
+      if (facts) {
+        return { source: 'faq', text: facts, score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
       }
     }
-    // Fallback: a confident match can safely use the stored answer as-is.
-    // AI down ho to near match ka stored jawab bhi rata hue fallback se
-    // behtar hai — customer ko asal maloomat milti hai (2026-12-26:
-    // "College ke liye banvani hai" par fallback gaya tha).
-    if ((confident || best.score >= 0.3) && best.item?.answer) {
-      return { source: 'faq', text: cleanAnswer(best.item.answer), score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
-    }
-    // Near match without AI: fall through to the generic AI/manual flow.
+  }
+  if (best && !aiEnabled) {
+    const facts = composeStoredFacts(relevant, text);
+    if (facts) return { source: 'faq', text: facts, score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
+    return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
 
-  // 2) AI fallback with the full FAQ knowledge base (existing behaviour)
+  // 2) Relevant data nahi mila: AI ko seller ki aam maloomat
+  //    (pehli entries nahi — koi relevant na ho to khali pack) ke
+  //    saath clarification/fallback ka mauqa do. Fact invent
+  //    prompt rules se mana hai.
   if (!aiEnabled) {
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
-  // AI ko pehle 40 FAQ nahi, sab se relevant FAQ do — warna 500 FAQ
-  // mein asal jawab prompt mein hota hi nahi aur AI fallback de deta hai.
-  const relevant = await rankFAQs(userId, text, 12);
-  const faqItems = relevant.length ? relevant.map((r) => r.item) : await getFAQs(userId, 40);
+  const faqItems = relevant.map((r) => r.item);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity, products });
   try {
-    const ai = await askAI({ prompt, system: undefined });
+    const ask = deps.askAI || askAI;
+    const ai = await ask({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
     const clean = cleanAnswer((txt || '').trim());
-    // Empty AI text means the canned fallback is what the customer gets —
-    // label it 'fallback', not 'ai', so analytics counts stay honest.
     if (!clean) return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
     return { source: 'ai', text: clean, provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
-    // AI down hai lekin relevant FAQ maujood hai to wohi jawab do,
-    // rata hua fallback sirf tab jab waqai kuch na mile.
-    const top = relevant[0];
-    if (top && top.score >= 0.3 && top.item?.answer) {
-      return { source: 'faq', text: cleanAnswer(top.item.answer), score: top.score, faqId: top.item?._id ? String(top.item._id) : null, faqQuestion: top.item?.question || '' };
-    }
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
 }
 
-module.exports = { smartReply };
+module.exports = { smartReply, composeStoredFacts, rankFAQs };
