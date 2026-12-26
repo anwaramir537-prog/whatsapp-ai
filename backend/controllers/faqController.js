@@ -40,7 +40,7 @@ exports.uploadFAQ = async (req, res) => {
         text = data.text || '';
         try { await parser.destroy(); } catch {}
       } catch (e) {
-        return res.status(400).json({ error: 'PDF parhi nahi ja saki, purana FAQ mehfooz hai', imported: 0, rejected: 0, ambiguous: 0 });
+        return res.status(400).json({ error: 'PDF parhi nahi ja saki, purana FAQ mehfooz hai', reliable: false, reason: 'pdf-parse-failed', reasons: ['pdf-parse-failed'], imported: 0, rejected: 0, ambiguous: 0 });
       }
       extraction = extractQAWithReport(text);
       items = extraction.items;
@@ -73,6 +73,8 @@ exports.uploadFAQ = async (req, res) => {
     if (!items.length || !extraction.reliable) {
       return res.status(400).json({
         error: 'file se pakke sawal-jawab nahi mile, purana FAQ mehfooz hai',
+        reliable: false,
+        reason: (extraction.reasons || [])[0] || 'unreliable-extraction',
         imported: 0,
         extracted: extraction.extracted,
         rejected: extraction.rejected,
@@ -120,11 +122,11 @@ exports.importFAQCSV = async (req, res) => {
     const items = parsed.items.slice(0, 2000);
 
     if (!items.length) {
-      return res.status(400).json({ error: 'CSV mein koi durust sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: parsed.rejected, duplicates: parsed.duplicates });
+      return res.status(400).json({ error: 'CSV mein koi durust sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: parsed.rejected, duplicates: parsed.duplicates, headerMapping: parsed.headerMapping || null });
     }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
     const saved = await saveFAQs(userId, items, merge);
-    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: saved.inserted, removedOld: saved.removedOld, imported: items.length, rejected: parsed.rejected, duplicates: parsed.duplicates });
+    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: saved.inserted, removedOld: saved.removedOld, imported: items.length, rejected: parsed.rejected, duplicates: parsed.duplicates, headerMapping: parsed.headerMapping || null });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'csv import failed' });
   }
