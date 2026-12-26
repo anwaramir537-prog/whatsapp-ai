@@ -53,14 +53,22 @@ async function gemini(prompt, system) {
   const model = resolveGeminiModel(process.env.AI_MODEL_GEMINI);
   if (!key) throw new Error('GEMINI_API_KEY missing');
   const body = {
-    contents: [{ parts: [{ text: [system, prompt].filter(Boolean).join('\n\n') }]}]
+    contents: [{ parts: [{ text: [system, prompt].filter(Boolean).join('\n\n') }]}],
+    // Jawab adhoora katne ki wajah: output limit set nahi thi aur
+    // thinking tokens jawab ki jagah kha jate thay (2026-12-26 test:
+    // jawab ~100 characters par kat gaya). Limit barhao, thinking band.
+    generationConfig: {
+      maxOutputTokens: 1024,
+      temperature: Number(process.env.AI_TEMPERATURE || 0.7),
+      thinkingConfig: { thinkingBudget: 0 },
+    },
   };
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
   const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.message || r.statusText || 'gemini request failed');
-  const text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const text = (j?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('');
   if (!text.trim()) throw new Error('gemini empty');
   return text.trim();
 }
@@ -76,6 +84,7 @@ async function deepseek(prompt, system) {
       { role: 'user', content: prompt }
     ],
     temperature: Number(process.env.AI_TEMPERATURE || 0.7),
+    max_tokens: 1024,
   };
   const r = await fetch('https://api.deepseek.com/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` }, body: JSON.stringify(body)
@@ -98,6 +107,7 @@ async function groq(prompt, system) {
       { role: 'user', content: prompt }
     ],
     temperature: Number(process.env.AI_TEMPERATURE || 0.7),
+    max_tokens: 1024,
   };
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` }, body: JSON.stringify(body)
