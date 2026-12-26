@@ -53,10 +53,10 @@ const ANSWER_HEADERS = ['answer', 'a', 'jawab', 'answers', 'reply', 'response'];
 // Returns { items, rejected, duplicates } — caller report kare.
 function parseFAQCSVWithReport(buf) {
   const text = (Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf || '')).replace(/^﻿/, '');
-  if (!text.trim()) return { items: [], rejected: 0, duplicates: 0 };
+  if (!text.trim()) return { items: [], rejected: 0, duplicates: 0, headerMapping: null };
   const delimiter = detectDelimiter(text.split(/\r?\n/)[0]);
   const rows = parseCSVRows(text, delimiter);
-  if (!rows.length) return { items: [], rejected: 0, duplicates: 0 };
+  if (!rows.length) return { items: [], rejected: 0, duplicates: 0, headerMapping: null };
 
   const header = rows[0].map((h) => String(h).trim().toLowerCase());
   let qi = header.findIndex((h) => QUESTION_HEADERS.includes(h));
@@ -68,7 +68,7 @@ function parseFAQCSVWithReport(buf) {
     if (rows[0].length >= 2 && rows[0][0].trim() && rows[0][1].trim()) {
       qi = 0; ai = 1; startRow = 0;
     } else {
-      return { items: [], rejected: rows.length, duplicates: 0 };
+      return { items: [], rejected: rows.length, duplicates: 0, headerMapping: { question: null, answer: null, detectedHeaders: header } };
     }
   }
 
@@ -85,7 +85,7 @@ function parseFAQCSVWithReport(buf) {
     seen.add(key);
     items.push({ question: q, answer: a });
   }
-  return { items, rejected, duplicates };
+  return { items, rejected, duplicates, headerMapping: startRow === 1 ? { question: header[qi], answer: header[ai], headerRow: true } : { question: null, answer: null, headerRow: false, columns: [qi, ai] } };
 }
 
 function parseFAQCSV(buf) {
