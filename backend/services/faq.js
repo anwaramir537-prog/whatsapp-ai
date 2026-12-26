@@ -290,13 +290,30 @@ async function getFAQs(userId, limit = 50) {
 // Customer ke woh specific alfaaz jo seller ke kisi FAQ mein nahi
 // (masalan website seller se "suit") — ye naya/ajnabi topic hai,
 // generic price match par purana jawab nahi dena chahiye.
-const GENERIC_WORDS = new Set(['price','delivery','charges','charge','order','payment','advance','time','din','day','days','available','milega','milegi','chahiye','banvani','banwana','banana','banani','bana','details','detail','maloomat','info','rate','batayein','bata','karein','karna','hoga','hogi','dena','lena','poochhna','sawal','jawab','shukriya','salaam','assalam','walaikum','hello','hi']);
+// Aam customer alfaaz jo kisi ek topic ke nahi — ye unknown topic
+// KABHI nahi ban sakte. v12 live bug: "Website banvani hai iski
+// price kya hai demo banakar do" par 'iski' + 'banakar' unknown ban
+// gaye aur bot ne sab se aam customer jumle par "maloomat nahi"
+// bhej diya, halanke retrieval ka top score 1.18 tha.
+const GENERIC_WORDS = new Set(['price','delivery','charges','charge','order','payment','advance','time','din','day','days','available','milega','milegi','chahiye','banvani','banwani','banwana','banwanay','banana','banani','bananay','bana','banakar','banake','banado','banayein','banain','kar','kardo','kardain','karden','demo','website','web','site','details','detail','maloomat','info','rate','batayein','bata','karein','karna','hoga','hogi','dena','lena','poochhna','sawal','jawab','shukriya','salaam','assalam','walaikum','hello','hi','iski','iska','iskii','uski','uska','inki','inka','unka','unki','isay','usay','yehi','wohi','kitne','kaise','kab','kahan','kaun','konsa','konsi','wala','wali','walay','liye','lia','bhi','phir','abhi','bas','sirf','zaroor','please','bhai','janab']);
 function unknownTopicWords(items, text) {
   const vocab = new Set();
   for (const it of (Array.isArray(items)?items:[])) {
     for (const w of meaningfulWords(`${it.question||''} ${it.answer||''}`)) vocab.add(w);
   }
-  return meaningfulWords(text).filter((w)=> w.length>=3 && !GENERIC_WORDS.has(w) && ![...vocab].some((v)=>wordMatch(w,v)));
+  const words = meaningfulWords(text).filter((w)=> w.length>=3 && !GENERIC_WORDS.has(w));
+  const unknown = words.filter((w)=> ![...vocab].some((v)=>wordMatch(w,v)));
+  if (!unknown.length) return [];
+  // Unknown sirf tab jab jumla asal mein usi ajnabi topic ka ho:
+  // customer ke specific alfaaz mein se koi bhi seller ke data se
+  // match na kare. Agar ek bhi known specific lafz hai (college,
+  // hotel, demo/website ke saath asal topic) to jumla seller ke
+  // kaam ka hai — kisi side lafz ki wajah se poora jawab rokna
+  // galat hai. "Suit ki price": specific sirf 'suit', known koi
+  // nahi, is liye unknown barqarar.
+  const knownSpecific = words.filter((w)=> [...vocab].some((v)=>wordMatch(w,v)));
+  if (knownSpecific.length) return [];
+  return unknown;
 }
 
 module.exports = { bestFAQMatch, unknownTopicWords, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
