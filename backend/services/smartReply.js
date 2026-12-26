@@ -11,11 +11,11 @@ const Product = require('../models/Product');
 // instead of missing the FAQ entirely.
 const NEAR_MATCH_FLOOR = 0.12;
 
-async function rankFAQs(userId, text, limit = 3) {
+async function rankFAQs(userId, text, limit = 12) {
   try {
     const items = await getFAQsCached(userId, { limit: 1000 });
     return (items || [])
-      .map((it) => ({ item: it, score: matchScore(text, it.question) }))
+      .map((it) => ({ item: it, score: matchScore(text, it.question) + 0.35 * matchScore(text, it.answer || '') }))
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
@@ -32,8 +32,18 @@ async function composeFromFAQs({ text, history, ranked, identity, products }) {
     identity,
     products,
   });
-  const ai = await askAI({ prompt, system: undefined });
-  const txt = cleanAnswer((typeof ai === 'string' ? ai : ai.text || '').trim());
+  let ai = await askAI({ prompt, system: undefined });
+  let txt = cleanAnswer((typeof ai === 'string' ? ai : ai.text || '').trim());
+  const stored = ranked.map((r) => cleanAnswer(r.item?.answer || '').toLowerCase());
+  // PDF parh kar jawab: stored line verbatim ya ek-line rata jawab qabool
+  // nahi — AI ko ek dafa phir kaho ke apne alfaaz mein mukammal jawab de.
+  if (txt && (stored.includes(txt.toLowerCase()) || txt.length < 60)) {
+    try {
+      const retry = await askAI({ prompt: prompt + '\n\nIMPORTANT: Pichla jawab stored line ki copy / bohat chhota tha. Ab knowledge pack parh kar APNE alfaaz mein 2-4 lines ka mukammal jawab do: customer ke har sawal ka jawab, sahi specific price (generic starting price nahi agar type bata diya hai), demo/agla step jahan knowledge mein ho, aakhir mein business ka naam poochho. Koi line copy mat karo.', system: undefined });
+      const retryTxt = cleanAnswer((typeof retry === 'string' ? retry : retry.text || '').trim());
+      if (retryTxt && !stored.includes(retryTxt.toLowerCase())) { txt = retryTxt; ai = retry; }
+    } catch {}
+  }
   if (!txt) throw new Error('empty ai reply');
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
@@ -52,7 +62,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
 
   // 1) FAQ found (confident or near match): compose a natural, human-style
   //    answer from the FAQ facts instead of copying the stored text as-is.
-  if (best && best.score >= NEAR_MATCH_FLOOR) {
+  if (best) {
     const confident = best.score >= threshold;
     if (aiEnabled) {
       try {
@@ -85,7 +95,7 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
   }
   // AI ko pehle 40 FAQ nahi, sab se relevant FAQ do — warna 500 FAQ
   // mein asal jawab prompt mein hota hi nahi aur AI fallback de deta hai.
-  const relevant = await rankFAQs(userId, text, 8);
+  const relevant = await rankFAQs(userId, text, 12);
   const faqItems = relevant.length ? relevant.map((r) => r.item) : await getFAQs(userId, 40);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity, products });
   try {

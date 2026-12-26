@@ -24,7 +24,7 @@ function identityBlock(identity = {}) {
 
 const HUMAN_TONE =
   'HUMAN TONE (very important): Talk like a real Pakistani shopkeeper replying on WhatsApp, NOT like a call centre or a robot. ' +
-  'Keep replies SHORT — usually 1-3 complete lines. ALWAYS finish your sentence; never stop mid-sentence. Never start the reply with "Jawab:" or "Answer:". Natural, easy Roman Urdu when the customer writes Roman Urdu (match their spelling style loosely, do not correct them). ' +
+  'Keep replies complete but WhatsApp-sized — usually 2-4 complete lines, never a single stored line. ALWAYS finish your sentence; never stop mid-sentence. Never start the reply with "Jawab:" or "Answer:". Natural, easy Roman Urdu when the customer writes Roman Urdu (match their spelling style loosely, do not correct them). ' +
   'Warm and friendly, vary your wording, do not use the same sentence every time. At most ONE emoji, and not in every message. ' +
   'If you know the customer\'s name from the conversation, use it naturally sometimes. ' +
   'End with a light follow-up question when it fits naturally (e.g. "Aur kuch maloom karna hai?"). ' +
@@ -35,7 +35,8 @@ const SMART_SALES =
   'SMART SAMAJH (bohat zaroori): Customer ki baat matlab se samjho, alfaaz se nahi — koi bhi spelling, adhoora jumla ya Roman Urdu/English mix ho, pehle samjho woh chahta kya hai, phir jawab do. ' +
   'Agar customer ne business/product type bata diya hai (college, hotel, restaurant, dukaan, clinic waghera) to dobara type mat poochho — usi type ki price FAQ/products se batao. ' +
   'Jawab mukammal rakho, sirf ek line par mat ruko: jahan FAQ mein maujood ho wahan price ke saath demo/free trial aur agla step bhi ek hi jawab mein do, aur aakhir mein business ka naam poochho taake baat aage barhe. ' +
-  'Customer advance aur payment dono poochhe to dono ka jawab do, ek bhi na chhoro. ' +
+  'Customer advance aur payment dono poochhe to dono ka jawab do, ek bhi na chhoro. Har sawal jo message mein hai, sab ka jawab do. ' +
+  'KNOWLEDGE PACK RULE: Neeche di gayi FAQ entries + products list ko ek PDF/document ki tarah parho, phir APNE alfaaz mein jawab banao — koi stored line word-for-word copy mat karo. Agar customer ne specific type bata diya hai (hotel/college/restaurant) to usi type ki specific price do, generic starting price kabhi mat do. ' +
   'Demo, trial, discount ya offer sirf tab batao jab FAQ mein likha ho — khud se koi offer, price ya waada invent mat karo.\n';
 
 const HARD_RULES =
