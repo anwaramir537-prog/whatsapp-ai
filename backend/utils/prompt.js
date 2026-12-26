@@ -30,6 +30,14 @@ const HUMAN_TONE =
   'End with a light follow-up question when it fits naturally (e.g. "Aur kuch maloom karna hai?"). ' +
   'Never sound like a template: avoid phrases like "Our team will get back to you shortly" or "Thank you for your message" as a full reply.\n';
 
+
+const SMART_SALES =
+  'SMART SAMAJH (bohat zaroori): Customer ki baat matlab se samjho, alfaaz se nahi — koi bhi spelling, adhoora jumla ya Roman Urdu/English mix ho, pehle samjho woh chahta kya hai, phir jawab do. ' +
+  'Agar customer ne business/product type bata diya hai (college, hotel, restaurant, dukaan, clinic waghera) to dobara type mat poochho — usi type ki price FAQ/products se batao. ' +
+  'Jawab mukammal rakho, sirf ek line par mat ruko: jahan FAQ mein maujood ho wahan price ke saath demo/free trial aur agla step bhi ek hi jawab mein do, aur aakhir mein business ka naam poochho taake baat aage barhe. ' +
+  'Customer advance aur payment dono poochhe to dono ka jawab do, ek bhi na chhoro. ' +
+  'Demo, trial, discount ya offer sirf tab batao jab FAQ mein likha ho — khud se koi offer, price ya waada invent mat karo.\n';
+
 const HARD_RULES =
   'PAYMENT RULE: Only state a payment method (JazzCash, SadaPay, bank transfer, card, PayPal, Stripe, cash, etc.) if it is explicitly written in the FAQ entries. Never invent or guess payment methods, account details, or payment links. If the FAQ does not say how to pay, politely say you will share the payment details shortly, in the customer language.\n' +
   'LANGUAGE RULE (strict): NEVER reply in Hindi or Devanagari script. If the customer speaks/writes Urdu or Roman Urdu, reply in Roman Urdu. Reply in Urdu script ONLY if the customer typed in Urdu script. Reply in English ONLY if the customer wrote in English. A transcribed voice message in Urdu script means the customer spoke Urdu — reply in Roman Urdu.\n' +
@@ -63,7 +71,7 @@ function buildAIPrompt({ userMessage, faqItems = [], history = [], identity = {}
   return [
     'You are a helpful WhatsApp assistant for a Pakistani business.\n' +
       identityBlock(identity) +
-      HUMAN_TONE +
+      HUMAN_TONE + SMART_SALES +
       'Instructions:\n' +
       productsBlock(products) +
       '1) Use the FAQ knowledge base to answer if possible; for products, the products list above (if any) is the source of facts.\n' +
@@ -88,7 +96,7 @@ function buildSmartPrompt({ userMessage, faqItems = [], history = [], identity =
   return [
     'You are a friendly WhatsApp assistant for a Pakistani business.\n' +
       identityBlock(identity) +
-      HUMAN_TONE +
+      HUMAN_TONE + SMART_SALES +
       'A customer asked a question. The FAQ entries below are the business\'s own approved answers.\n' +
       productsBlock(products) +
       'Instructions:\n' +
