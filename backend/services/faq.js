@@ -22,16 +22,10 @@ const SPELLING = {
   nahin: 'nahi', nai: 'nahi', nhi: 'nahi',
   mujha: 'mujhe', muja: 'mujhe',
   ap: 'aap', apko: 'aapko', apka: 'aapka', apki: 'aapki',
-  // Website/service banwane wale jumle (2026-12-26 test: "College ke
-  // liye banvani hai" par fallback aya, FAQ match nahi hua)
-  banvani: 'banana', banwani: 'banana', banani: 'banana', banwana: 'banana',
-  banvana: 'banana', banwa: 'banana', banva: 'banana', banado: 'banana',
-  banadein: 'banana', banayein: 'banana', banegi: 'banana', banega: 'banana',
-  web: 'website', site: 'website', websit: 'website',
-  chahida: 'chahiye', lod: 'chahiye',
-  dikhao: 'dikhayein', dikha: 'dikhayein', dikhayen: 'dikhayein',
-  demo: 'demo', sample: 'demo',
-  advance: 'advance', advanc: 'advance',
+  // Generic Urdu-script words customers type (any business category)
+  'قیمت': 'price', 'ریٹ': 'price', 'ڈیلیوری': 'delivery',
+  'آرڈر': 'order', 'ادائیگی': 'payment', 'شکریہ': 'shukriya',
+  'چاہیے': 'chahiye', 'کتنے': 'kitne', 'کتنا': 'kitne',
 };
 
 // Filler words jo har jumle mein hote hain — matching mein in ka koi
@@ -88,7 +82,7 @@ function matchScore(query, question) {
   if (!qWords.length || !fWords.length) return jaccard(query, question);
   const Q = new Set(qWords);
   const F = new Set(fWords);
-  const inter = [...Q].filter((x) => F.has(x)).length;
+  const inter = [...Q].filter((x) => [...F].some((y) => wordMatch(x, y))).length;
   if (!inter) return 0;
   const containment = inter / Math.min(Q.size, F.size);
   const coverage = inter / Q.size;
@@ -96,6 +90,70 @@ function matchScore(query, question) {
   // do ya zyada keyword milein to ye mazboot match hai.
   const keywordScore = inter >= 2 ? Math.max(containment, coverage) : coverage * 0.6;
   return Math.max(jaccard(query, question), keywordScore);
+}
+
+
+// Ek harf ki spelling ghalti (delivry/delivery, resturant/restaurant)
+// exact match ko tor deti hai. Lambi words par edit-distance 1 ko
+// match mano — ye kisi ek business ki vocabulary nahi, aam zabaan hai.
+function editDistance1(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+function wordMatch(a, b) {
+  if (a === b) return true;
+  if (a.length >= 5 && b.length >= 5 && editDistance1(a, b)) return true;
+  // Urdu/Roman suffix farq: delivery/deliveries, order/orders
+  if (a.length >= 5 && b.length >= 5 && (a.startsWith(b.slice(0, 5)) && b.startsWith(a.slice(0, 5)))) {
+    return Math.abs(a.length - b.length) <= 3;
+  }
+  return false;
+}
+
+// Ek message mein kai sawal: "price kya hai aur delivery kitne din?"
+// Har hisse ko alag intent samajh kar retrieval karo, warna dusra
+// sawal pehle ke score mein dab jata hai.
+function splitIntents(text) {
+  const parts = String(text || '')
+    .split(/\?|\u061F|\band\b|\baur\b|\bor\b|;|\n/i)
+    .map((x) => x.trim())
+    .filter((x) => meaningfulWords(x).length > 0);
+  return parts.length ? parts.slice(0, 4) : [String(text || '')];
+}
+
+// Pure ranking (DB se alag, testable): diye gaye seller ke items mein
+// se relevant entries. History ke aakhri customer words follow-up
+// ("aur is ki delivery?") ko context dete hain, kam wazan ke saath.
+function rankFAQItems(items, text, { limit = 12, history = [] } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const intents = splitIntents(text);
+  const lastCustomer = [...(history || [])].reverse()
+    .find((m) => String(m.role || '').toLowerCase() === 'user');
+  const context = lastCustomer ? (lastCustomer.content || lastCustomer.text || '') : '';
+  const scored = new Map();
+  const addScores = (query, weight) => {
+    for (const it of list) {
+      const s = (matchScore(query, it.question) + 0.35 * matchScore(query, it.answer || '')) * weight;
+      if (s <= 0) continue;
+      const key = String(it._id || it.question);
+      const prev = scored.get(key);
+      if (!prev || s > prev.score) scored.set(key, { item: it, score: s });
+    }
+  };
+  for (const intent of intents) addScores(intent, 1);
+  if (intents.length > 1) addScores(text, 0.8);
+  // Follow-up chhota ho to pichli baat context hai; lamba naya sawal
+  // apne bal par khara ho, purani baat use daba na de.
+  if (context && meaningfulWords(text).length <= 5) addScores(context, 0.45);
+  return [...scored.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 async function getFAQsFromDB(userId, limit = 1000) {
@@ -159,4 +217,4 @@ async function getFAQs(userId, limit = 50) {
   }
 }
 
-module.exports = { bestFAQMatch, upsertFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache };
+module.exports = { bestFAQMatch, upsertFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
