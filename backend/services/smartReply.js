@@ -1,4 +1,4 @@
-const { getFAQs, getFAQsCached, jaccard } = require('./faq');
+const { getFAQs, getFAQsCached, matchScore, cleanAnswer } = require('./faq');
 const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
@@ -9,13 +9,13 @@ const Product = require('../models/Product');
 // above this score is very likely the right topic (e.g. Roman Urdu spelling
 // variants like "kaisa karon" vs "kaise karun"), so let the AI answer from it
 // instead of missing the FAQ entirely.
-const NEAR_MATCH_FLOOR = 0.15;
+const NEAR_MATCH_FLOOR = 0.12;
 
 async function rankFAQs(userId, text, limit = 3) {
   try {
     const items = await getFAQsCached(userId, { limit: 1000 });
     return (items || [])
-      .map((it) => ({ item: it, score: jaccard(text, it.question) }))
+      .map((it) => ({ item: it, score: matchScore(text, it.question) }))
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
@@ -33,7 +33,7 @@ async function composeFromFAQs({ text, history, ranked, identity, products }) {
     products,
   });
   const ai = await askAI({ prompt, system: undefined });
-  const txt = (typeof ai === 'string' ? ai : ai.text || '').trim();
+  const txt = cleanAnswer((typeof ai === 'string' ? ai : ai.text || '').trim());
   if (!txt) throw new Error('empty ai reply');
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
@@ -70,8 +70,11 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
       }
     }
     // Fallback: a confident match can safely use the stored answer as-is.
-    if (confident && best.item?.answer) {
-      return { source: 'faq', text: best.item.answer, score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
+    // AI down ho to near match ka stored jawab bhi rata hue fallback se
+    // behtar hai — customer ko asal maloomat milti hai (2026-12-26:
+    // "College ke liye banvani hai" par fallback gaya tha).
+    if ((confident || best.score >= 0.3) && best.item?.answer) {
+      return { source: 'faq', text: cleanAnswer(best.item.answer), score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
     }
     // Near match without AI: fall through to the generic AI/manual flow.
   }
@@ -80,20 +83,28 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
   if (!aiEnabled) {
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
-  const faqItems = await getFAQs(userId, 40);
+  // AI ko pehle 40 FAQ nahi, sab se relevant FAQ do — warna 500 FAQ
+  // mein asal jawab prompt mein hota hi nahi aur AI fallback de deta hai.
+  const relevant = await rankFAQs(userId, text, 8);
+  const faqItems = relevant.length ? relevant.map((r) => r.item) : await getFAQs(userId, 40);
   const prompt = buildAIPrompt({ userMessage: text, faqItems, history, identity, products });
   try {
     const ai = await askAI({ prompt, system: undefined });
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
-    const clean = (txt || '').trim();
+    const clean = cleanAnswer((txt || '').trim());
     // Empty AI text means the canned fallback is what the customer gets —
     // label it 'fallback', not 'ai', so analytics counts stay honest.
     if (!clean) return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
     return { source: 'ai', text: clean, provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
-    // Graceful fallback if AI fails or key missing
+    // AI down hai lekin relevant FAQ maujood hai to wohi jawab do,
+    // rata hua fallback sirf tab jab waqai kuch na mile.
+    const top = relevant[0];
+    if (top && top.score >= 0.3 && top.item?.answer) {
+      return { source: 'faq', text: cleanAnswer(top.item.answer), score: top.score, faqId: top.item?._id ? String(top.item._id) : null, faqQuestion: top.item?.question || '' };
+    }
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
 }
