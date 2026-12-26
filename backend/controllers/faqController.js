@@ -1,8 +1,8 @@
 const multer = require('multer');
 const { PDFParse } = require('pdf-parse');
-const { upsertFAQs } = require('../services/faq');
+const { upsertFAQs, invalidateFAQCache } = require('../services/faq');
 const { connectDB } = require('../db');
-const { parseFAQCSV } = require('../utils/csv');
+const { parseFAQCSVWithReport } = require('../utils/csv');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -127,15 +127,19 @@ exports.uploadFAQ = async (req, res) => {
       return res.status(400).json({ error: 'Unsupported file type. Please upload .pdf, .txt, or .json' });
     }
 
-    // Default behavior: replace existing FAQs on PDF upload unless ?merge=1 is passed
+    // Khali/ghalat file par purana FAQ kabhi delete na ho — pehle
+    // validate, phir replace (2026-12-26 universal master prompt).
+    if (!items.length) {
+      return res.status(400).json({ error: 'file mein koi sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: 0 });
+    }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
     if (!merge) {
       const FAQ = require('../models/FAQ');
       await FAQ.deleteMany({ userId });
+      invalidateFAQCache(userId);
     }
-
     const count = await upsertFAQs(userId, items);
-    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count });
+    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count, imported: items.length, rejected: 0 });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'upload failed' });
   }
@@ -162,17 +166,20 @@ exports.importFAQCSV = async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'file required' });
     const name = (req.file.originalname || '').toLowerCase();
     if (!name.endsWith('.csv')) return res.status(400).json({ error: 'please upload a .csv file with Question,Answer columns' });
-    const items = parseFAQCSV(req.file.buffer).slice(0, 2000);
+    const parsed = parseFAQCSVWithReport(req.file.buffer);
+    const items = parsed.items.slice(0, 2000);
 
-    // Default behavior: replace existing FAQs on CSV import unless ?merge=1 is passed
+    if (!items.length) {
+      return res.status(400).json({ error: 'CSV mein koi durust sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: parsed.rejected, duplicates: parsed.duplicates });
+    }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
     if (!merge) {
       const FAQ = require('../models/FAQ');
       await FAQ.deleteMany({ userId });
+      invalidateFAQCache(userId);
     }
-
     const count = await upsertFAQs(userId, items);
-    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count });
+    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count, imported: items.length, rejected: parsed.rejected, duplicates: parsed.duplicates });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'csv import failed' });
   }
@@ -187,6 +194,7 @@ exports.createFAQ = async (req, res) => {
     if (!question || !answer) return res.status(400).json({ error: 'question and answer required' });
     const FAQ = require('../models/FAQ');
     const doc = await FAQ.create({ userId, question, answer });
+    invalidateFAQCache(userId);
     res.json({ ok: true, item: { id: doc._id.toString(), question: doc.question, answer: doc.answer } });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'create failed' });
@@ -203,6 +211,7 @@ exports.updateFAQ = async (req, res) => {
     const FAQ = require('../models/FAQ');
     const doc = await FAQ.findOneAndUpdate({ _id: id, userId }, { $set: { question, answer } }, { new: true });
     if (!doc) return res.status(404).json({ error: 'not found' });
+    invalidateFAQCache(userId);
     res.json({ ok: true, item: { id: doc._id.toString(), question: doc.question, answer: doc.answer } });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'update failed' });
@@ -217,6 +226,7 @@ exports.deleteFAQ = async (req, res) => {
     const id = String(req.params.id);
     const FAQ = require('../models/FAQ');
     await FAQ.deleteOne({ _id: id, userId });
+    invalidateFAQCache(userId);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'delete failed' });
