@@ -22,6 +22,7 @@ Module._load = function (req, ...rest) {
 const { extractQAWithReport } = require('../utils/pdfFaq');
 const { replaceFAQs } = require('../services/faq');
 const { smartReply } = require('../services/smartReply');
+const { parseFAQCSVWithReport } = require('../utils/csv');
 
 let passed = 0;
 const ok = (cond, name) => { assert.ok(cond, name); passed++; console.log('PASS', name); };
@@ -196,6 +197,12 @@ function fakeModel(seed, { failBulkWrite = false, failDelete = false } = {}) {
   });
   ok(fallback.text.includes('Aadha advance') && fallback.text.includes('JazzCash'), 'AI fail: multi-fact fallback dono jawab de');
   ok(fallback.text.length > 60, 'AI fail: ek-line rata jawab nahi');
+
+  // Review v9: CSV header mapping echo (Query,Response bhi chale).
+  const mapped = parseFAQCSVWithReport(Buffer.from('Query,Response\nPrice kya hai?,Rs. 100'));
+  ok(mapped.items.length === 1 && mapped.headerMapping.question === 'query' && mapped.headerMapping.answer === 'response', 'csv: header mapping echo query/response');
+  const noHeader = parseFAQCSVWithReport(Buffer.from('Timing kya hai?,Subah 9 se raat 9'));
+  ok(noHeader.headerMapping.headerRow === false, 'csv: bina-header mapping headerRow false');
 
   console.log(`\npr67Corrections tests: ALL PASS (${passed})`);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
