@@ -150,9 +150,12 @@ function rankFAQItems(items, text, { limit = 12, history = [] } = {}) {
   };
   for (const intent of intents) addScores(intent, 1);
   if (intents.length > 1) addScores(text, 0.8);
-  // Follow-up chhota ho to pichli baat context hai; lamba naya sawal
-  // apne bal par khara ho, purani baat use daba na de.
-  if (context && meaningfulWords(text).length <= 5) addScores(context, 0.45);
+  // Follow-up context sirf tab jab jumla follow-up jaisa ho
+  // (aur/is/us/yeh...). B1 live bug: "Suit ki price" (naya topic)
+  // par pichle hotel sawal ka context hotel row rank kar gaya aur
+  // bot ne hotel jawab dohra diya. Naya topic apne bal par khara ho.
+  const followUp = /\b(aur|and|is|us|yeh|ye|woh|wo|iska|iski|uski|uska|phir)\b/i.test(String(text||''));
+  if (context && followUp && meaningfulWords(text).length <= 5) addScores(context, 0.45);
   return [...scored.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
@@ -284,4 +287,16 @@ async function getFAQs(userId, limit = 50) {
   }
 }
 
-module.exports = { bestFAQMatch, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
+// Customer ke woh specific alfaaz jo seller ke kisi FAQ mein nahi
+// (masalan website seller se "suit") — ye naya/ajnabi topic hai,
+// generic price match par purana jawab nahi dena chahiye.
+const GENERIC_WORDS = new Set(['price','delivery','charges','charge','order','payment','advance','time','din','day','days','available','milega','milegi','chahiye','banvani','banwana','banana','banani','bana','details','detail','maloomat','info','rate','batayein','bata','karein','karna','hoga','hogi','dena','lena','poochhna','sawal','jawab','shukriya','salaam','assalam','walaikum','hello','hi']);
+function unknownTopicWords(items, text) {
+  const vocab = new Set();
+  for (const it of (Array.isArray(items)?items:[])) {
+    for (const w of meaningfulWords(`${it.question||''} ${it.answer||''}`)) vocab.add(w);
+  }
+  return meaningfulWords(text).filter((w)=> w.length>=3 && !GENERIC_WORDS.has(w) && ![...vocab].some((v)=>wordMatch(w,v)));
+}
+
+module.exports = { bestFAQMatch, unknownTopicWords, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };

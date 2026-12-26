@@ -1,4 +1,5 @@
-const { getFAQs, getFAQsCached, rankFAQItems, cleanAnswer } = require('./faq');
+const { getFAQs, getFAQsCached, rankFAQItems, cleanAnswer, unknownTopicWords } = require('./faq');
+const { checkHallucination } = require('../utils/hallucinationGuard');
 const { askAI } = require('./ai');
 const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
@@ -22,7 +23,9 @@ async function rankFAQs(userId, text, history, limit = 12, deps = {}) {
   try {
     const load = deps.loadFAQs || ((id) => getFAQsCached(id, { limit: 1000 }));
     const items = await load(userId);
-    return rankFAQItems(items || [], text, { limit, history });
+    const ranked = rankFAQItems(items || [], text, { limit, history });
+    ranked.items = items || [];
+    return ranked;
   } catch {
     return [];
   }
@@ -73,6 +76,12 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
     } catch {}
   }
   if (!txt) throw new Error('empty ai reply');
+  // B2 hallucination guard: jawab ke numbers/offer knowledge pack
+  // mein na hon to reject — caller verbatim multi-fact fallback dega.
+  const pack = ranked.map((r)=>`${r.item?.question||''} ${r.item?.answer||''}`).join(' ')
+    + ' ' + (products||[]).map((p)=>`${p.name||''} ${p.price||''}`).join(' ');
+  const guard = checkHallucination(txt, pack, text);
+  if (!guard.ok) throw new Error('hallucination_guard rejected: ' + guard.rejectedTokens.join(', '));
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
 
@@ -84,6 +93,15 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     try { products = await Product.find({ userId }).limit(50).lean(); } catch {}
   }
   const ranked = await rankFAQs(userId, text, history, 12, deps);
+  // B1: ajnabi topic (seller ke data mein woh cheez hi nahi) par
+  // generic price/context match se purana jawab repeat nahi hoga —
+  // polite saaf jawab ke is baare mein maloomat nahi.
+  const unknown = ranked.items ? unknownTopicWords(ranked.items, text) : [];
+  if (unknown.length && ranked.items.length) {
+    const biz = String(identity?.businessName||'').trim();
+    const who = biz ? `${biz} ke paas` : 'Hamare paas';
+    return { source:'fallback', text:`Ji, ${who} is baare mein maloomat nahi hai. Aap hamari products/services ke baare mein poochhna chahein to bata dein, main hazir hoon.` };
+  }
   const relevant = ranked.filter((r) => r.score >= RELEVANT_FLOOR);
   const best = relevant[0] || null;
 
