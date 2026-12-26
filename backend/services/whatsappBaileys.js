@@ -323,9 +323,11 @@ async function initBaileys(userId, io, opts = {}) {
       // Welcome hook: on the customer's first message of the day (PKT),
       // send a short AI-written hook from the business's own knowledge
       // FIRST, then continue with the normal reply below.
+      let hookSentText = null;
       try {
         const hook = await maybeWelcomeHook(id, from, text);
         if (hook) {
+          hookSentText = hook;
           await sendTypingAndReply(id, from, hook, presenceJid);
           console.log('🎣 Welcome hook sent');
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: hook, source: 'hook' });
@@ -481,6 +483,10 @@ async function initBaileys(userId, io, opts = {}) {
           .filter((m) => m.text && !m.text.startsWith('['))
           .map((m) => ({ role: m.role, text: String(m.text).slice(0, 500) }));
       } catch {}
+      // Welcome hook ja chuka hai to smart reply ko history mein dikhao,
+      // warna woh pehla message samajh kar dobara salam/welcome bhejta
+      // hai aur customer ko welcome do dafa milta hai (2026-12-26).
+      if (hookSentText) history = [...history, { role: 'assistant', text: hookSentText }];
       const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
