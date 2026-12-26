@@ -191,20 +191,87 @@ async function bestFAQMatch(userId, query, { threshold = 0.42, limit = 1, useCac
   }
 }
 
-async function upsertFAQs(userId, list) {
-  if (!Array.isArray(list)) return 0;
-  const ops = list
-    .filter((x) => x.question && x.answer)
-    .slice(0, 1000)
+function faqOps(userId, list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((x) => x && x.question && x.answer)
+    .slice(0, 2000)
     .map((it) => ({ updateOne: {
-      filter: { userId, question: it.question },
-      update: { $set: { answer: it.answer } },
+      filter: { userId, question: String(it.question).trim() },
+      update: { $set: { answer: String(it.answer).trim() } },
       upsert: true,
     }}));
+}
+
+async function upsertFAQs(userId, list, { model = FAQ } = {}) {
+  const ops = faqOps(userId, list);
   if (!ops.length) return 0;
-  const res = await FAQ.bulkWrite(ops, { ordered: false });
+  const res = await model.bulkWrite(ops, { ordered: false });
   invalidateFAQCache(userId);
   return (res?.upsertedCount || 0) + (res?.modifiedCount || 0);
+}
+
+// Atomic FAQ replacement (PR #67 corrections): purana data PEHLE
+// delete kabhi nahi hota. Tareeqa staging-and-swap hai jo Mongo
+// standalone/replica dono par chalta hai (transaction replica-set
+// mangta hai, har deployment par nahi milta):
+//   1. Purane docs ka snapshot lo (rollback ke liye).
+//   2. Naye items upsert karo — purana data ab bhi maujood hai.
+//   3. Verify karo har naya sawal DB mein hai; na ho to rollback.
+//   4. Sirf tab woh purane docs delete karo jo naye set mein nahi.
+// Kisi step par write fail ho to snapshot se asal haalat wapas:
+// naye ghusaye gaye docs hatao, badle gaye jawab purane karo.
+// Delete-old step fail ho to data union reh jata hai (nuksan nahi,
+// dobara import se saaf ho jata hai) aur error report hota hai.
+async function replaceFAQs(userId, list, { model = FAQ } = {}) {
+  const items = (Array.isArray(list) ? list : [])
+    .filter((x) => x && x.question && x.answer)
+    .map((x) => ({ question: String(x.question).trim(), answer: String(x.answer).trim() }))
+    .slice(0, 2000);
+  if (!items.length) throw new Error('replaceFAQs: khali dataset se purana FAQ replace nahi hota');
+
+  const snapshot = await model.find({ userId }).lean();
+  const oldByQuestion = new Map(snapshot.map((d) => [d.question, d]));
+  const newQuestions = new Set(items.map((x) => x.question));
+
+  const rollback = async () => {
+    // Naye sawal jo pehle nahi thay: hatao. Badle gaye jawab: wapas.
+    const added = items.filter((x) => !oldByQuestion.has(x.question)).map((x) => x.question);
+    if (added.length) await model.deleteMany({ userId, question: { $in: added } });
+    const restore = items
+      .filter((x) => oldByQuestion.has(x.question))
+      .map((x) => ({ updateOne: {
+        filter: { userId, question: x.question },
+        update: { $set: { answer: oldByQuestion.get(x.question).answer } },
+        upsert: true,
+      }}));
+    if (restore.length) await model.bulkWrite(restore, { ordered: false });
+    invalidateFAQCache(userId);
+  };
+
+  let written;
+  try {
+    written = await upsertFAQs(userId, items, { model });
+    // Verify: har naya sawal waqai save hua hai.
+    const saved = await model.find({ userId, question: { $in: [...newQuestions] } }).lean();
+    const savedQuestions = new Set(saved.map((d) => d.question));
+    const missing = items.filter((x) => !savedQuestions.has(x.question));
+    if (missing.length) throw new Error(`verify fail: ${missing.length} naye sawal save nahi hue`);
+  } catch (e) {
+    try { await rollback(); } catch (rbErr) {
+      e.message += ` (rollback bhi fail: ${rbErr?.message || rbErr})`;
+    }
+    throw e;
+  }
+
+  // Naya set pakka save + verify ho gaya — ab purane extra hatao.
+  const stale = snapshot.filter((d) => !newQuestions.has(d.question)).map((d) => d.question);
+  let removedOld = 0;
+  if (stale.length) {
+    const del = await model.deleteMany({ userId, question: { $in: stale } });
+    removedOld = del?.deletedCount || 0;
+  }
+  invalidateFAQCache(userId);
+  return { written, imported: items.length, removedOld, preservedOnFailure: true };
 }
 
 async function getFAQs(userId, limit = 50) {
@@ -217,4 +284,4 @@ async function getFAQs(userId, limit = 50) {
   }
 }
 
-module.exports = { bestFAQMatch, upsertFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
+module.exports = { bestFAQMatch, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };

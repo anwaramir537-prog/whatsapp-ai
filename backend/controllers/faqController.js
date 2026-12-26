@@ -1,91 +1,22 @@
 const multer = require('multer');
 const { PDFParse } = require('pdf-parse');
-const { upsertFAQs, invalidateFAQCache } = require('../services/faq');
+const { upsertFAQs, replaceFAQs, invalidateFAQCache } = require('../services/faq');
 const { connectDB } = require('../db');
 const { parseFAQCSVWithReport } = require('../utils/csv');
+const { extractQAWithReport } = require('../utils/pdfFaq');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
-function extractQA(text) {
-  const clean = (s) => String(s || '')
-    .replace(/[\u00A0\t]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const lines = text.split(/\r?\n/).map((l) => clean(l)).filter((l) => !/^--\s*\d+\s*of\s*\d+\s*--$/.test(l));
-
-  // Build paragraphs separated by blank lines
-  const paras = [];
-  let buf = [];
-  for (const l of lines) {
-    if (!l) {
-      if (buf.length) { paras.push(clean(buf.join(' '))); buf = []; }
-    } else {
-      buf.push(l);
-    }
+// Replace hamesha atomic staging se hota hai (services/faq.js
+// replaceFAQs): purana FAQ pehle delete kabhi nahi, import fail
+// ho to asal data mehfooz. Merge sirf upsert hai.
+async function saveFAQs(userId, items, merge) {
+  if (merge) {
+    const count = await upsertFAQs(userId, items);
+    return { inserted: count, removedOld: 0 };
   }
-  if (buf.length) paras.push(clean(buf.join(' ')));
-
-  const res = [];
-  const pushPair = (q, a) => {
-    const Q = clean(q).replace(/^q(uestion)?\s*[:\-\.]\s*/i, '');
-    const A = clean(a).replace(/^a(nswer)?\s*[:\-\.]\s*/i, '');
-    if (Q && A && Q.length > 2 && A.length > 1) res.push({ question: Q, answer: A });
-  };
-
-  // Heuristic 0: Line-based Q:/A: blocks (wrapped lines are joined)
-  {
-    let curQ = null; let curA = [];
-    const flush = () => { if (curQ && curA.length) pushPair(curQ, curA.join(' ')); };
-    for (const l of lines) {
-      if (/^q(uestion)?\s*[:\-\.]/i.test(l)) { flush(); curQ = l; curA = []; }
-      else if (/^a(nswer)?\s*[:\-\.]/i.test(l)) { if (curQ) curA.push(l); }
-      else if (curQ && curA.length) { curA.push(l); }
-      else if (curQ) { curQ += ' ' + l; }
-    }
-    flush();
-  }
-
-  // Heuristic 1: Explicit Q:/A:
-  let q = null; let a = [];
-  for (const p of paras) {
-    if (/^q(uestion)?\s*[:\-\.]/i.test(p)) {
-      if (q && a.length) pushPair(q, a.join(' '));
-      q = p.replace(/^q(uestion)?\s*[:\-\.]\s*/i, ''); a = [];
-    } else if (/^a(nswer)?\s*[:\-\.]/i.test(p)) {
-      a.push(p.replace(/^a(nswer)?\s*[:\-\.]\s*/i, ''));
-    } else if (q) {
-      a.push(p);
-    }
-  }
-  if (q && a.length) pushPair(q, a.join(' '));
-
-  // Heuristic 2: Paragraph ending with ? followed by next paragraph as answer
-  for (let i = 0; i < paras.length - 1; i++) {
-    const cur = paras[i];
-    const nxt = paras[i + 1];
-    if (/[\?\u061F]\s*$/.test(cur)) { // supports Arabic question mark too
-      pushPair(cur, nxt);
-    }
-  }
-
-  // Heuristic 3: Line-based bullets ending with ?
-  for (let i = 0; i < lines.length - 1; i++) {
-    const cur = lines[i];
-    const nxt = lines[i + 1];
-    if (/^(?:[-•\u2022]\s*)?.+\?$/.test(cur) && nxt) {
-      pushPair(cur.replace(/^[-•\u2022]\s*/, ''), nxt);
-    }
-  }
-
-  // Deduplicate by normalized question
-  const seen = new Set();
-  const out = [];
-  for (const it of res) {
-    const key = it.question.toLowerCase();
-    if (!seen.has(key)) { seen.add(key); out.push(it); }
-  }
-  return out.slice(0, 1000);
+  const r = await replaceFAQs(userId, items);
+  return { inserted: r.written, removedOld: r.removedOld };
 }
 
 exports.uploadMiddleware = upload.single('file');
@@ -99,47 +30,66 @@ exports.uploadFAQ = async (req, res) => {
 
     const name = (req.file.originalname || '').toLowerCase();
     let items = [];
+    let extraction = null;
 
     if (name.endsWith('.pdf')) {
-      const parser = new PDFParse({ data: req.file.buffer });
-      const data = await parser.getText();
-      try { await parser.destroy(); } catch {}
-      items = extractQA(data.text).slice(0, 1000);
+      let text = '';
+      try {
+        const parser = new PDFParse({ data: req.file.buffer });
+        const data = await parser.getText();
+        text = data.text || '';
+        try { await parser.destroy(); } catch {}
+      } catch (e) {
+        return res.status(400).json({ error: 'PDF parhi nahi ja saki, purana FAQ mehfooz hai', imported: 0, rejected: 0, ambiguous: 0 });
+      }
+      extraction = extractQAWithReport(text);
+      items = extraction.items;
     } else if (name.endsWith('.txt')) {
-      const text = req.file.buffer.toString('utf8');
-      items = extractQA(text).slice(0, 1000);
+      extraction = extractQAWithReport(req.file.buffer.toString('utf8'));
+      items = extraction.items;
     } else if (name.endsWith('.json')) {
+      let rejected = 0;
       try {
         const parsed = JSON.parse(req.file.buffer.toString('utf8'));
-        if (Array.isArray(parsed)) {
-          items = parsed
-            .filter(x => x && typeof x.question === 'string' && typeof x.answer === 'string')
-            .map(x => ({ question: x.question.trim(), answer: x.answer.trim() }))
-            .slice(0, 1000);
-        } else if (parsed && typeof parsed === 'object') {
-          items = Object.entries(parsed)
-            .filter(([q, a]) => typeof q === 'string' && typeof a === 'string')
-            .map(([q, a]) => ({ question: q.trim(), answer: a.trim() }))
-            .slice(0, 1000);
+        const rows = Array.isArray(parsed) ? parsed
+          : (parsed && typeof parsed === 'object')
+            ? Object.entries(parsed).map(([question, answer]) => ({ question, answer }))
+            : [];
+        for (const x of rows) {
+          if (x && typeof x.question === 'string' && typeof x.answer === 'string' && x.question.trim() && x.answer.trim()) {
+            items.push({ question: x.question.trim(), answer: x.answer.trim() });
+          } else rejected++;
         }
-      } catch {}
+        items = items.slice(0, 1000);
+      } catch { rejected = 1; }
+      extraction = { extracted: items.length, rejected, ambiguous: 0, duplicates: 0, reliable: items.length > 0 };
     } else {
       return res.status(400).json({ error: 'Unsupported file type. Please upload .pdf, .txt, or .json' });
     }
 
-    // Khali/ghalat file par purana FAQ kabhi delete na ho — pehle
-    // validate, phir replace (2026-12-26 universal master prompt).
-    if (!items.length) {
-      return res.status(400).json({ error: 'file mein koi sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: 0 });
+    // Unreliable extraction (khali/scanned/garbled PDF, ya ambiguous
+    // zyada) par purana FAQ replace kabhi nahi — seller ko gintee
+    // ke saath seedha batao (PR #67 corrections).
+    if (!items.length || !extraction.reliable) {
+      return res.status(400).json({
+        error: 'file se pakke sawal-jawab nahi mile, purana FAQ mehfooz hai',
+        imported: 0,
+        extracted: extraction.extracted,
+        rejected: extraction.rejected,
+        ambiguous: extraction.ambiguous,
+        duplicates: extraction.duplicates,
+        reasons: extraction.reasons || [],
+      });
     }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
-    if (!merge) {
-      const FAQ = require('../models/FAQ');
-      await FAQ.deleteMany({ userId });
-      invalidateFAQCache(userId);
-    }
-    const count = await upsertFAQs(userId, items);
-    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count, imported: items.length, rejected: 0 });
+    const saved = await saveFAQs(userId, items, merge);
+    res.json({
+      ok: true, mode: merge ? 'merge' : 'replace',
+      inserted: saved.inserted, removedOld: saved.removedOld,
+      imported: items.length, extracted: extraction.extracted,
+      rejected: extraction.rejected, ambiguous: extraction.ambiguous,
+      duplicates: extraction.duplicates,
+    });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'upload failed' });
   }
@@ -173,13 +123,8 @@ exports.importFAQCSV = async (req, res) => {
       return res.status(400).json({ error: 'CSV mein koi durust sawal-jawab nahi mila, purana FAQ mehfooz hai', imported: 0, rejected: parsed.rejected, duplicates: parsed.duplicates });
     }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
-    if (!merge) {
-      const FAQ = require('../models/FAQ');
-      await FAQ.deleteMany({ userId });
-      invalidateFAQCache(userId);
-    }
-    const count = await upsertFAQs(userId, items);
-    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: count, imported: items.length, rejected: parsed.rejected, duplicates: parsed.duplicates });
+    const saved = await saveFAQs(userId, items, merge);
+    res.json({ ok: true, mode: merge ? 'merge' : 'replace', inserted: saved.inserted, removedOld: saved.removedOld, imported: items.length, rejected: parsed.rejected, duplicates: parsed.duplicates });
   } catch (e) {
     res.status(500).json({ error: e?.message || 'csv import failed' });
   }
