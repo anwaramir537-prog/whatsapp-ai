@@ -99,7 +99,12 @@ async function handleCustomerCare({ userId, contactId, text }) {
     const matched = matchProductScored(text, products);
     const best = matched && matched.product;
     const bestScore = matched ? matched.score : 0;
-    if (best && (STOCK_Q.test(text) || PRODUCT_INTENT.test(text) || bestScore >= 4)) {
+    // Sirf wazeh price/stock sawal par canned product jawab; aam sawal
+    // ("college website banani hai", "demo bhej de") smartReply ko jaye
+    // ga jo FAQ+products se mukammal jawab banata hai (2026-12-27 bug:
+    // bestScore>=4 har website sawal ko catalog canned jawab de raha tha).
+    const PRICE_Q = /\b(price|qeemat|rate|kitne|kitna|kitni|charges|cost)\b/i;
+    if (best && (STOCK_Q.test(text) || PRICE_Q.test(text))) {
       const stockLine = best.stock > 0
         ? `Ji haan, ${best.name} available hai${best.stock <= 5 ? `, sirf ${best.stock} piece baqi hain` : ''}.`
         : `Maazrat, ${best.name} ka stock filhal khatam hai.`;
