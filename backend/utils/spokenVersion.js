@@ -156,7 +156,7 @@ function buildSpokenMessages(text) {
         'Never read a website link or phone number aloud; instead say the link or number has been sent in the message (لنک پیغام میں بھیج دیا ہے). ' +
         'No emojis, no markdown, no lists, no headings. Use proper Urdu punctuation (۔ ، ؟) so pauses sound natural. Keep a greeting only if the original has one. ' +
         'Use the word باجی only if the original uses it. Keep brand names as they are. ' +
-        'Output ONLY the spoken Urdu text, nothing else.',
+        'Output ONLY the spoken Urdu text, nothing else. NEVER use Hindi or Devanagari script — Pakistani Urdu script only.',
     },
     { role: 'user', content: String(text || '') },
   ];
@@ -171,6 +171,8 @@ function isUsableSpoken(original, spoken) {
   if (s.split(/\s+/).length > 55) return false;
   if (containsPhoneLike(s)) return false;
   if (!/[؀-ۿ]/.test(s)) return false;
+  // Devanagari/Hindi kabhi nahi (2026-12-28 voice garbled Hindi ayi).
+  if (/[\u0900-\u097F]/.test(s)) return false;
   if (/https?:\/\/|www\./i.test(s)) return false;
   return spokenAmountsMatch(original, s);
 }
