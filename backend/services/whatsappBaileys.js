@@ -21,6 +21,10 @@ const { planStatus } = require('../utils/plan');
 const { synthesizeTTSAudio } = require('./tts');
 const { createInboundGuard, createContactQueue } = require('../utils/inboundGuard');
 const Message = require('../models/Message');
+const FAQ = require('../models/FAQ');
+const Product = require('../models/Product');
+const ProductMedia = require('../models/ProductMedia');
+const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
 
 let CURRENT_LOG_LEVEL = process.env.LOG_LEVEL || process.env.BAILEYS_LOG_LEVEL || 'info';
@@ -87,6 +91,46 @@ function updateAllLoggerLevels(level) {
       try { if (entry?.logger?.level) entry.logger.level = level; } catch {}
     }
   } catch {}
+}
+
+
+// Ek number, do account: primary woh jis ke paas asal data hai.
+// Khaali duplicate claim hi nahi karega (2026-12-27 quality retest:
+// kabhi sahi FAQ jawab, kabhi khaali account ka canned/generic).
+const primaryCache = new Map(); // ownNumber -> { primaryId, at, detail }
+async function resolvePrimaryForNumber(ownNumber, selfId) {
+  if (!ownNumber) return { primaryId: selfId, detail: 'no-number' };
+  const cached = primaryCache.get(ownNumber);
+  if (cached && Date.now() - cached.at < 60_000) return cached;
+  const ids = new Set([String(selfId)]);
+  try {
+    const rows = await Settings.find({ connectedNumber: ownNumber }).select('userId').lean();
+    for (const r of rows || []) if (r.userId) ids.add(String(r.userId));
+  } catch {}
+  for (const [sid, entry] of sessions.entries()) {
+    const n = String(entry?.sock?.user?.id || '').split('@')[0].split(':')[0];
+    if (n && n === ownNumber) ids.add(String(sid));
+  }
+  let result = { primaryId: String(selfId), detail: 'single' };
+  if (ids.size > 1) {
+    const candidates = [];
+    for (const uid of ids) {
+      let faqCount = 0, productCount = 0, mediaCount = 0, createdAt = null;
+      try { faqCount = await FAQ.countDocuments({ userId: uid }); } catch {}
+      try { productCount = await Product.countDocuments({ userId: uid }); } catch {}
+      try { mediaCount = await ProductMedia.countDocuments({ userId: uid }); } catch {}
+      try { const u = await User.findById(uid).select('createdAt').lean(); createdAt = u?.createdAt || null; } catch {}
+      candidates.push({ userId: uid, faqCount, productCount, mediaCount, createdAt });
+    }
+    const primary = choosePrimaryAccount(candidates);
+    result = {
+      primaryId: primary ? String(primary.userId) : String(selfId),
+      detail: candidates.map((c) => `${c.userId}:faq${c.faqCount}/prod${c.productCount}/media${c.mediaCount}`).join(' '),
+    };
+    console.warn(`⚠️ Duplicate WhatsApp number (…${ownNumber.slice(-4)}): primary=${result.primaryId} candidates ${result.detail}`);
+  }
+  primaryCache.set(ownNumber, { ...result, at: Date.now() });
+  return result;
 }
 
 async function initBaileys(userId, io, opts = {}) {
@@ -266,6 +310,13 @@ async function initBaileysInner(userId, io, opts = {}) {
       try {
         await connectDB();
         const ownNumber = String(sock.user?.id || '').split('@')[0].split(':')[0];
+        // Duplicate account guard: khaali/purana account claim nahi
+        // karega, sahi data wala primary hi jawab dega.
+        const primary = await resolvePrimaryForNumber(ownNumber, id);
+        if (primary.primaryId !== String(id)) {
+          console.log(`♻️ Duplicate-number skip: userId ${id} primary nahi (primary ${primary.primaryId}), claim nahi kiya`);
+          return;
+        }
         const claimKey = up.key?.id ? `${ownNumber || id}:${up.key.id}` : null;
         await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null, claimKey });
         await Chat.updateOne(
@@ -513,7 +564,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       const outText = withHook(reply.text);
       reply.text = outText;
       await sendTypingAndReply(id, from, outText, presenceJid);
-      console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
+      console.log(`📤 AI Reply sent (${label}) userId=${id} score=${typeof reply.score === 'number' ? reply.score.toFixed(2) : '-'} faq="${reply.faqQuestion || ''}"`);
       // Seller alert: bot had no answer for this customer.
       if (/team.*(confirm|tafseel|rabta|bata)|maloomat nahi|information nahi/i.test(reply.text || '')) {
         alertSeller({ userId: id, contactId: from, reason: 'Bot ko is sawal ka jawab nahi mila.', customerText: text, sendRaw, ownNumber: sock.user?.id }).catch(() => {});

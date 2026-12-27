@@ -38,8 +38,17 @@ async function rankFAQs(userId, text, history, limit = 12, deps = {}) {
 function composeStoredFacts(ranked, text) {
   const seen = new Set();
   const facts = [];
+  // Sirf top match ke qareeb wale facts: college price par karobar
+  // 14,999 wala fact ghusna customer ko confuse karta hai.
+  const bestScore = ranked.length ? ranked[0].score : 0;
+  const factFloor = Math.max(RELEVANT_FLOOR, bestScore * 0.55);
   for (const r of ranked) {
-    if (r.score < 0.3) continue;
+    if (r.score < factFloor) continue;
+    // Relevant floor (0.12) se upar har entry fact hai. Purani 0.3
+    // hadd par AI reject hote hi facts khaali reh jate aur canned
+    // fallback chala jata tha, halanke FAQ mein jawab maujood tha
+    // (2026-12-27: college price 9,999 par canned jawab).
+    if (r.score < RELEVANT_FLOOR) continue;
     const a = cleanAnswer(r.item?.answer || '');
     const key = a.toLowerCase();
     if (a && !seen.has(key)) { seen.add(key); facts.push(a); }
@@ -48,6 +57,48 @@ function composeStoredFacts(ranked, text) {
   if (!facts.length) return '';
   const body = facts.map((f) => (/[.!?؟]$/.test(f) ? f : f + '.')).join(' ');
   return body + ' Aur kuch maloom karna hai to bata dein, main hazir hoon.';
+}
+
+
+// Price sawal + product match: FAQ/AI fail ho jaye tab bhi seller ke
+// apne product ki price seedhi batao — canned kabhi nahi.
+function productPriceReply(text, products) {
+  if (!/\b(price|qeemat|rate|kitne|kitna|kitni|cost|charges)\b/i.test(text)) return '';
+  const words = String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+  let best = null; let bestHits = 0;
+  for (const prod of products || []) {
+    if (!prod?.name || !prod?.price) continue;
+    const nameWords = String(prod.name).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+    const hits = nameWords.filter((w) => words.includes(w)).length;
+    if (hits > bestHits) { bestHits = hits; best = prod; }
+  }
+  if (!best || !bestHits) return '';
+  return `Ji, ${best.name} ki price Rs. ${Number(best.price).toLocaleString('en-PK')} hai. Pehle demo bana kar dikhayenge, pasand aye to aage barhenge. Aur kuch maloom karna hai to bata dein, main hazir hoon.`;
+}
+
+// Demo/expert/design jaisi aam baat par seller data mein kuch na mile
+// tab bhi canned "confirm karke batata hoon" nahi — agla step
+// poochho, dukaan-daar andaaz mein. Koi jhoota dawa nahi.
+function intentClarifyReply(text) {
+  const t = String(text || '').toLowerCase();
+  if (/\bdemo\b|sample/.test(t)) {
+    return 'Ji zaroor, pehle demo bana kar dikhayenge taake aap dekh kar faisla karein. Apne business ka naam aur type bhej dein, demo shuru karte hain.';
+  }
+  if (/expert|mahir|tajurba|experience|bharosa/.test(t)) {
+    return 'Ji, kaam dekh kar faisla karein — pehle demo bana kar dikhayenge, pasand aye to paisay. Apne business ka naam bhej dein, demo shuru karte hain.';
+  }
+  if (/design|look|style/.test(t)) {
+    return 'Ji, design aap ke business ke hisaab se hoga, pehle demo mein dikha denge. Apne business ka naam aur type bhej dein.';
+  }
+  return '';
+}
+
+// AI ka invent kiya hua dawa (team/experts/tasdeeq) jo seller data
+// mein nahi — reject. Guard sirf numbers dekhta tha, ye alfaaz nahi.
+function inventedClaim(txt, pack) {
+  const claim = /(experienced|experts? ki team|developers? ki team|hamari team|tasdeeq karke|confirm karke (aapko )?(jald )?batata)/i;
+  if (!claim.test(txt)) return false;
+  return !claim.test(pack || '');
 }
 
 async function composeFromFAQs({ text, history, ranked, identity, products, deps }) {
@@ -80,6 +131,7 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
   // mein na hon to reject — caller verbatim multi-fact fallback dega.
   const pack = ranked.map((r)=>`${r.item?.question||''} ${r.item?.answer||''}`).join(' ')
     + ' ' + (products||[]).map((p)=>`${p.name||''} ${p.price||''}`).join(' ');
+  if (inventedClaim(txt, pack)) throw new Error('invented_claim: team/expert dawa data mein nahi');
   const guard = checkHallucination(txt, pack, text);
   if (!guard.ok) throw new Error('hallucination_guard rejected: ' + guard.rejectedTokens.join(', '));
   // Price sawal par jawab mein price lazmi: generic 'cost details
@@ -133,6 +185,10 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
       if (facts) {
         return { source: 'faq', text: facts, score: best.score, faqId: best.item?._id ? String(best.item._id) : null, faqQuestion: best.item?.question || '' };
       }
+      const priced = productPriceReply(text, products);
+      if (priced) return { source: 'faq', text: priced, score: best.score };
+      const clarify = intentClarifyReply(text);
+      if (clarify) return { source: 'faq', text: clarify, score: best.score };
     }
   }
   if (best && !aiEnabled) {
@@ -156,12 +212,31 @@ async function smartReply({ userId, text, history = [], aiEnabled = true, thresh
     const txt = typeof ai === 'string' ? ai : ai.text;
     const provider = typeof ai === 'string' ? undefined : ai.provider;
     const clean = cleanAnswer((txt || '').trim());
-    if (!clean) return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
+    const pack = (products || []).map((p) => `${p.name || ''} ${p.price || ''}`).join(' ');
+    // Generic AI par bhi wohi guard: number/team ka jhoota dawa ya
+    // price sawal par price ka na hona = reject, phir seller data /
+    // clarify jawab. Canned sirf tab jab kuch bhi na ho.
+    const bad = !clean || inventedClaim(clean, pack)
+      || !checkHallucination(clean, pack, text).ok
+      || (/\b(price|qeemat|rate|kitne|kitna|kitni|cost|charges)\b/i.test(text)
+        && /\d[\d,]{2,}/.test(pack) && !/\d[\d,]{2,}/.test(clean));
+    if (bad) {
+      const priced = productPriceReply(text, products);
+      if (priced) return { source: 'faq', text: priced, provider };
+      const clarify = intentClarifyReply(text);
+      if (clarify) return { source: 'faq', text: clarify, provider };
+      if (!clean) return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
+      return { source: 'fallback', text: fallbackReply(text, history, identity), provider };
+    }
     return { source: 'ai', text: clean, provider };
   } catch (e) {
     console.warn('AI provider error:', e?.message || e);
+    const priced = productPriceReply(text, products);
+    if (priced) return { source: 'faq', text: priced };
+    const clarify = intentClarifyReply(text);
+    if (clarify) return { source: 'faq', text: clarify };
     return { source: 'fallback', text: fallbackReply(text, history, identity) };
   }
 }
 
-module.exports = { smartReply, composeStoredFacts, rankFAQs };
+module.exports = { smartReply, composeStoredFacts, rankFAQs, productPriceReply, intentClarifyReply, inventedClaim };
