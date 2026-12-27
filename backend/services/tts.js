@@ -166,7 +166,10 @@ function buildElevenLabsRequest(text, env = process.env, model = resolveElevenLa
 // fallback (plan/model access failure must never break the voice note).
 function elevenLabsModelAttempts(env = process.env) {
   const primary = resolveElevenLabsModel(env);
-  return primary === ELEVENLABS_FALLBACK_MODEL ? [primary] : [primary, ELEVENLABS_FALLBACK_MODEL];
+  // multilingual v2 Urdu support nahi karta — Urdu script us par
+  // Hindi lehjay mein parhi jati hai (2026-12-28 garbled voice).
+  // Fallback sirf Urdu-capable model hi hoga; warna Voxora/OpenAI.
+  return [primary];
 }
 
 // WhatsApp voice notes are opus; 64kbps sounded thin/bot-like vs the
@@ -369,9 +372,20 @@ async function synthesizeTTSAudio(text, opts = {}) {
   // Paraphrase/verbatim jo bhi aye, aakhri dafa phir sanitize: price
   // digits mein wapas aa jaye to bhi alfaaz mein badal jaye (4500 wala
   // ghalat-parhna bug, 2026-12-18).
-  const spoken = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
+  let spoken = (await toSpokenVersion(sanitized)) || (await toUrduScript(sanitized));
+  // Aakhri guard (2026-12-28): Devanagari/Hindi ya Urdu script ke
+  // baghair voice kabhi nahi jayegi. Local conversion se theek karo,
+  // phir bhi na ho to voice rok do (text jawab ja chuka hota hai),
+  // garbled voice se behtar hai voice na jaye. Log lazmi.
+  if (spoken && (/[\u0900-\u097F]/.test(spoken) || !/[\u0600-\u06FF]/.test(spoken))) {
+    console.warn('TTS script guard: non-Urdu spoken text rejected, local conversion try');
+    spoken = romanUrduToUrduScript(sanitized);
+  }
   const input = spoken ? sanitizeForSpeech(spoken) : spoken;
-  if (!input) throw new Error('nothing to speak');
+  if (!input || /[\u0900-\u097F]/.test(input) || !/[\u0600-\u06FF]/.test(input)) {
+    console.warn('TTS script guard: voice skipped, Urdu script conversion failed');
+    throw new Error('urdu script conversion failed — voice skipped');
+  }
   const provider = (process.env.TTS_PROVIDER || '').toLowerCase();
   if (provider === 'openai') return synthesizeWithOpenAI(input);
   if (provider === 'voxora') return synthesizeWithVoxora(input);
