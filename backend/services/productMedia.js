@@ -41,10 +41,9 @@ function withBuffer(item) {
 // Find the product media a customer is asking for, or null.
 // A match needs media intent (picture/video/photo/tasveer...) plus the
 // product's name (or most of its name + keyword tokens) in the message.
-async function findMediaForMessage(userId, text) {
+function pickMedia(items, text) {
   if (!wantsMedia(text)) return null;
   const msg = new Set(tokens(text));
-  const items = await ProductMedia.find({ userId }).lean();
   if (!items.length) return null;
 
   // Score per term: the product name is one term, each keyword is its own
@@ -70,13 +69,30 @@ async function findMediaForMessage(userId, text) {
     const tied = scored.filter((s) => top - s.score < 0.01);
     const kind = requestedKind(text);
     const preferred = kind && tied.find((s) => s.item.kind === kind);
-    return withBuffer((preferred || tied[0]).item);
+    return preferred ? preferred.item : tied[0].item;
   }
+
+  // Ek hi media aisi ho jis ke naam/keyword ka koi khaas lafz
+  // message mein ho to wohi bhejo ("college picture" -> College
+  // poster), chahe poora naam na likha ho. Do se zyada match hon
+  // to andaza nahi — smartReply poochhe ga.
+  const anyToken = items.filter((it) => {
+    const terms = [it.name, ...(it.keywords || [])].filter(Boolean);
+    return terms.some((term) => tokens(term).some((t) => t.length >= 4 && msg.has(t) && !MEDIA_WORDS.has(t)));
+  });
+  if (anyToken.length === 1) return anyToken[0];
 
   // Media asked for but no product named: with a single product there is
   // no ambiguity, so send that one.
-  if (items.length === 1) return withBuffer(items[0]);
+  if (items.length === 1) return items[0];
   return null;
 }
 
-module.exports = { findMediaForMessage, wantsMedia, requestedKind };
+async function findMediaForMessage(userId, text) {
+  if (!wantsMedia(text)) return null;
+  const items = await ProductMedia.find({ userId }).lean();
+  const picked = pickMedia(items, text);
+  return picked ? withBuffer(picked) : null;
+}
+
+module.exports = { findMediaForMessage, wantsMedia, requestedKind, pickMedia };

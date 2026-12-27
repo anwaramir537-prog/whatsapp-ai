@@ -65,6 +65,9 @@ async function handleCustomerCare({ userId, contactId, text }) {
     return { reply: `Aap ke order${num} (${order.product}${order.quantity > 1 ? ` x ${order.quantity}` : ''}) ki halat ye hai: ${STATUS_URDU[order.status] || order.status}. Shukriya!` };
   }
 
+  // Picture maang: products khaali hon tab bhi catalog/order wala
+  // canned jawab nahi — media/smartReply ka kaam hai.
+  if (PHOTO_Q.test(text)) return null;
   const products = await Product.find({ userId }).limit(500).lean();
   if (products.length) {
     // Wazeh order = orderFlow ka kaam, price-loop kabhi nahi.

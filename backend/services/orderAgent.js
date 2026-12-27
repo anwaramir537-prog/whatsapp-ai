@@ -327,6 +327,11 @@ function transition(state, text, { products = [], productContext = null, now = D
   // bana kar escalate karna ghalat tha (2026-12-27 retest). Demo
   // ka jawab FAQ/smartReply dega, order agent beech mein nahi.
   if (!active && /\bdemo\b/i.test(clean)) return null;
+  // Picture/photo/video maang bhi order nahi hai: "College website
+  // ki picture bhej de" ko order samajh kar product-not-found /
+  // availability escalate karna ghalat tha (2026-12-27 retest).
+  // Tasveer product-media bhejega, warna smartReply jawab dega.
+  if (!active && /\b(picture|pictures|photo|photos|foto|pic|pics|image|images|video|videos|vedio|tasveer|tasaveer|tasvir|tasver)\b/i.test(clean)) return null;
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
   // confirm ke baad dobara "haan"/summary par order dobara confirm
