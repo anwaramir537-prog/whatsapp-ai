@@ -19,6 +19,7 @@ const Settings = require('../models/Settings');
 const User = require('../models/User');
 const { planStatus } = require('../utils/plan');
 const { synthesizeTTSAudio } = require('./tts');
+const { createInboundGuard, createContactQueue } = require('../utils/inboundGuard');
 const Message = require('../models/Message');
 const Chat = require('../models/Chat');
 
@@ -42,6 +43,9 @@ function summarizeError(err) {
 }
 
 const sessions = new Map(); // userId -> { sock, status, clearAuth, logger }
+const pendingInit = new Map(); // userId -> Promise (init race: do socket = do jawab)
+const inboundGuard = createInboundGuard();
+const contactQueue = createContactQueue();
 // Track message retry counters to help Baileys decrypt older/stale messages
 const msgRetryCounterMap = {};
 
@@ -86,6 +90,15 @@ function updateAllLoggerLevels(level) {
 }
 
 async function initBaileys(userId, io, opts = {}) {
+  const key = String(userId);
+  if (sessions.get(key)?.sock) return sessions.get(key);
+  if (pendingInit.has(key)) return pendingInit.get(key);
+  const run = initBaileysInner(userId, io, opts).finally(() => pendingInit.delete(key));
+  pendingInit.set(key, run);
+  return run;
+}
+
+async function initBaileysInner(userId, io, opts = {}) {
   const id = String(userId);
   if (sessions.get(id)?.sock) return sessions.get(id);
 
@@ -136,6 +149,7 @@ async function initBaileys(userId, io, opts = {}) {
 
       // Auto-clean on 401 (auth rejection) then reinit to re-emit a fresh QR automatically
       if (Number(statusCode) === 401) {
+        try { sock.end?.(); } catch {}
         try { await entry.clearAuth?.(); } catch {}
         sessions.delete(id);
         console.log('🔁 401 auth rejected — cleared session and reinitializing in 1s...');
@@ -145,6 +159,7 @@ async function initBaileys(userId, io, opts = {}) {
 
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
       if (shouldReconnect) {
+        try { sock.end?.(); } catch {}
         sessions.delete(id);
         console.log('🔄 Reconnecting WhatsApp client (Baileys) in 5s...');
         setTimeout(() => initBaileys(id, io).catch(() => {}), 5000);
@@ -189,6 +204,13 @@ async function initBaileys(userId, io, opts = {}) {
   });
 
   sock.ev.on('messages.upsert', async (m) => {
+    // Zombie socket (reconnect ke baad purana) kabhi jawab na de:
+    // 2026-12-27 live bug mein har message par do jawab aye thay.
+    if (sessions.get(id) !== entry) return;
+    const first = m?.messages?.[0];
+    if (!inboundGuard.shouldProcess({ userId: id, type: m?.type, key: first?.key, messageTimestamp: first?.messageTimestamp })) return;
+    const queueKey = `${id}:${first?.key?.remoteJid || ''}`;
+    return contactQueue.enqueue(queueKey, async () => {
     try {
       const up = m?.messages?.[0];
       if (!up) return;
@@ -243,13 +265,18 @@ async function initBaileys(userId, io, opts = {}) {
       // history filter '[' wale texts pehle hi chhor deta hai)
       try {
         await connectDB();
-        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null });
+        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null });
         await Chat.updateOne(
           { userId: id, contactId: from },
           { $setOnInsert: { counters: { total: 0, faq: 0, ai: 0, manual: 0 } }, $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
           { upsert: true }
         );
-      } catch {}
+      } catch (e) {
+        if (e && (e.code === 11000 || /duplicate key/i.test(e.message || ''))) {
+          console.log('♻️ Duplicate inbound claim — doosra handler jawab de raha hai, skip');
+          return;
+        }
+      }
 
       // Load settings
       let aiEnabled = true, threshold = 0.42;
@@ -323,41 +350,62 @@ async function initBaileys(userId, io, opts = {}) {
       // Welcome hook: on the customer's first message of the day (PKT),
       // send a short AI-written hook from the business's own knowledge
       // FIRST, then continue with the normal reply below.
+      // Ek inbound = ek text jawab. Hook alag message nahi bhejta;
+      // jo bhi ek jawab jaye ga, hook usi ki shuruaat mein jud jaye ga.
       let hookSentText = null;
       try {
-        const hook = await maybeWelcomeHook(id, from, text);
-        if (hook) {
-          hookSentText = hook;
-          await sendTypingAndReply(id, from, hook, presenceJid);
-          console.log('🎣 Welcome hook sent');
-          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: hook, source: 'hook' });
-          try {
-            await Message.create({ userId: id, contactId: from, role: 'assistant', text: hook, source: 'hook' });
-          } catch {}
-        }
+        hookSentText = await maybeWelcomeHook(id, from, text);
       } catch (e) {
         console.warn('Welcome hook failed:', e?.message || e);
       }
+      let hookPending = hookSentText;
+      const withHook = (t) => {
+        if (!hookPending) return t;
+        const out = hookPending + '\n\n' + t;
+        hookPending = null;
+        return out;
+      };
 
-      // Welcome voice: a brand-new customer on the owner's own number gets
-      // Nasir's cloned-voice welcome note once, ever. Fire-and-forget so
-      // the normal smart reply below is never delayed or blocked by it.
-      maybeSendWelcomeVoice({ sock, userId: id, contactId: from, isOwnerAccount })
-        .then(async (sent) => {
-          if (sent) {
-            emitUser(io, id, 'wa:reply', { userId: id, to: from, text: '[Welcome voice note]', source: 'welcome-voice' });
-            try {
-              await Message.create({ userId: id, contactId: from, role: 'assistant', text: '[Welcome voice note]', source: 'welcome-voice' });
-            } catch {}
+      // Welcome voice alag se NAHI bhejte (ek inbound = ek jawab +
+      // usi jawab ki voice note). Pehle hook + welcome voice + jawab
+      // + TTS = 3-4 messages ban jate thay (2026-12-27 live bug).
+
+      // Product media: a customer asking for a product picture/video gets
+      // the seller's uploaded media for that product, if one matches.
+      try {
+        const media = await findMediaForMessage(id, text);
+        if (media) {
+          try { await sock.presenceSubscribe(presenceJid); } catch {}
+          try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+          const mediaCaption = withHook(media.caption || media.name);
+          if (media.kind === 'video') {
+            await sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption });
+          } else {
+            await sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
           }
-        })
-        .catch(() => {});
+          console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
+          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
+          try {
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: `[${media.kind}] ${media.name}`, source: 'media' });
+            await Chat.updateOne(
+              { userId: id, contactId: from },
+              { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
+              { upsert: true }
+            );
+          } catch {}
+          return;
+        }
+      } catch (e) {
+        console.warn('Product media failed:', e?.message || e);
+      }
+
 
       // Human handover / order tracking / product search + live stock.
       try {
         const care = await handleCustomerCare({ userId: id, contactId: from, text });
         if (care?.silent) return; // human is handling this chat
         if (care?.reply) {
+          care.reply = withHook(care.reply);
           await sendTypingAndReply(id, from, care.reply, presenceJid);
           try {
             const audio = await synthesizeTTSAudio(care.reply);
@@ -386,7 +434,7 @@ async function initBaileys(userId, io, opts = {}) {
       try {
         const flow = await handleOrderFlow({ userId: id, contactId: from, text });
         if (flow) {
-          const out = typeof flow === 'string' ? flow : flow.reply;
+          const out = withHook(typeof flow === 'string' ? flow : flow.reply);
           await sendTypingAndReply(id, from, out, presenceJid);
           console.log('🛒 Order flow reply sent');
           try {
@@ -411,41 +459,12 @@ async function initBaileys(userId, io, opts = {}) {
         console.warn('Order flow failed:', e?.message || e);
       }
 
-      // Product media: a customer asking for a product picture/video gets
-      // the seller's uploaded media for that product, if one matches.
-      try {
-        const media = await findMediaForMessage(id, text);
-        if (media) {
-          try { await sock.presenceSubscribe(presenceJid); } catch {}
-          try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
-          const mediaCaption = media.caption || media.name;
-          if (media.kind === 'video') {
-            await sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          } else {
-            await sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          }
-          console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
-          emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
-          try {
-            await Message.create({ userId: id, contactId: from, role: 'assistant', text: `[${media.kind}] ${media.name}`, source: 'media' });
-            await Chat.updateOne(
-              { userId: id, contactId: from },
-              { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
-              { upsert: true }
-            );
-          } catch {}
-          return;
-        }
-      } catch (e) {
-        console.warn('Product media failed:', e?.message || e);
-      }
-
       // Business links: a customer asking for a website / page / store link
       // gets the seller's saved link for it, if one matches.
       try {
         const link = await findLinkForMessage(id, text);
         if (link) {
-          const out = `Ye raha ${link.label} ka link:\n${link.url}`;
+          const out = withHook(`Ye raha ${link.label} ka link:\n${link.url}`);
           await sendTypingAndReply(id, from, out, presenceJid);
           console.log(`🔗 Business link sent: ${link.label}`);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: out, source: 'link' });
@@ -475,22 +494,22 @@ async function initBaileys(userId, io, opts = {}) {
       try {
         const recent = await Message.find({ userId: id, contactId: from })
           .sort({ createdAt: -1 })
-          .limit(11)
+          .limit(9)
           .lean();
         history = recent
           .reverse()
           .slice(0, -1) // drop the current inbound message, just saved above
-          .filter((m) => m.text && !m.text.startsWith('['))
+          .filter((m) => m.text && !m.text.startsWith('[') && !['hook', 'media', 'link', 'welcome-voice', 'care'].includes(m.source))
           .map((m) => ({ role: m.role, text: String(m.text).slice(0, 500) }));
       } catch {}
       // Welcome hook ja chuka hai to smart reply ko history mein dikhao,
       // warna woh pehla message samajh kar dobara salam/welcome bhejta
       // hai aur customer ko welcome do dafa milta hai (2026-12-26).
-      if (hookSentText) history = [...history, { role: 'assistant', text: hookSentText }];
       const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
-      const outText = reply.text;
+      const outText = withHook(reply.text);
+      reply.text = outText;
       await sendTypingAndReply(id, from, outText, presenceJid);
       console.log(`📤 AI Reply sent (${label}): "${reply.text}"`);
       // Seller alert: bot had no answer for this customer.
@@ -536,6 +555,7 @@ async function initBaileys(userId, io, opts = {}) {
       try { await sock.sendPresenceUpdate('paused', pausedJid); } catch {}
       emitUser(io, id, 'wa:typing', { userId: id, to: m?.messages?.[0]?.key?.remoteJid, typing: false });
     }
+    });
   });
 
   return entry;

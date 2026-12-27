@@ -15,11 +15,18 @@ const messageSchema = new mongoose.Schema(
     score: { type: Number, default: null },
     faqId: { type: String, default: null },
     faqQuestion: { type: String, default: '' },
+    // WhatsApp message id (inbound claim): ek message ka jawab sirf ek
+    // handler de sakta hai, chahe do socket/instance chal rahe hon.
+    waMessageId: { type: String, default: null },
   },
   { timestamps: true }
 );
 
 messageSchema.index({ userId: 1, contactId: 1, createdAt: -1 });
 messageSchema.index({ userId: 1, createdAt: -1 });
+messageSchema.index(
+  { userId: 1, contactId: 1, waMessageId: 1 },
+  { unique: true, partialFilterExpression: { waMessageId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.model('Message', messageSchema);
