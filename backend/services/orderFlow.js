@@ -9,6 +9,7 @@ const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Settings = require('../models/Settings');
 const AgentEscalation = require('../models/AgentEscalation');
+const FAQ = require('../models/FAQ');
 const { transition, parseOrderIntent, needsEscalation } = require('./orderAgent');
 
 function isOrderIntent(text) {
@@ -54,7 +55,13 @@ async function handleOrderFlow({ userId, contactId, text }) {
     products = []; // khaali list -> orderAgent escalate karega, summary/order kabhi nahi
   }
 
-  const result = transition(state, text, { products, productContext: chat?.productContext || null });
+  // Service flow ke demo/advance daway sirf seller ki apni FAQ se.
+  let faqText = '';
+  try {
+    const faqs = await FAQ.find({ userId }).select('question answer').limit(500).lean();
+    faqText = faqs.map((f) => `${f.question || ''} ${f.answer || ''}`).join(' ');
+  } catch {}
+  const result = transition(state, text, { products, productContext: chat?.productContext || null, faqText });
   if (!result) return null;
 
   if (result.action === 'save_order') {
