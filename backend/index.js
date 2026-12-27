@@ -41,7 +41,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(morgan('tiny'));
 
 // Health
-app.get('/healthz', (_req, res) => res.json({ ok: true }));
+app.get('/healthz', (_req, res) => res.json({ ok: true, commit: process.env.RENDER_GIT_COMMIT || null }));
 app.get('/', (_req, res) => res.send('🚀 WhatsApp Backend (Baileys) running'));
 
 // Auth

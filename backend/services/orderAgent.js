@@ -323,6 +323,10 @@ function transition(state, text, { products = [], productContext = null, now = D
   const active = state && state.step && state.step !== 'done' && state.step !== 'escalated';
   const contextProduct = resolveContextProduct(productContext, products, now);
   const candidates = resolveCandidates(productContext, products, now);
+  // Demo maang order nahi hai: "Demo bhej de" ko product-not-found
+  // bana kar escalate karna ghalat tha (2026-12-27 retest). Demo
+  // ka jawab FAQ/smartReply dega, order agent beech mein nahi.
+  if (!active && /\bdemo\b/i.test(clean)) return null;
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
   // confirm ke baad dobara "haan"/summary par order dobara confirm
