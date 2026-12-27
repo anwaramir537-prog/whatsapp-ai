@@ -75,7 +75,10 @@ async function handleCustomerCare({ userId, contactId, text }) {
       const contextProduct = resolveContextProduct(chat?.productContext || null, products);
       return { reply: colorReply(text, products, contextProduct) };
     }
-    if (PHOTO_Q.test(text)) return { reply: photoReply(text, products) };
+    // Picture maang: asal tasveer product-media bhejta hai (pehle
+    // check hota hai). Media na mile to catalog text NAHI — smart
+    // jawab demo/picture ki baat karega (2026-12-27 retest).
+    if (PHOTO_Q.test(text)) return null;
     if (CATALOG.test(text)) return { reply: catalogReply(text, products) };
   }
   // Active order chal raha ho to product-search beech mein na aye —
@@ -104,7 +107,9 @@ async function handleCustomerCare({ userId, contactId, text }) {
     // ga jo FAQ+products se mukammal jawab banata hai (2026-12-27 bug:
     // bestScore>=4 har website sawal ko catalog canned jawab de raha tha).
     const PRICE_Q = /\b(price|qeemat|rate|kitne|kitna|kitni|charges|cost)\b/i;
-    if (best && (STOCK_Q.test(text) || PRICE_Q.test(text))) {
+    // Price sawal bhi smartReply ko: canned 'available hai, order
+    // karna hai likh dein' customer ke sawal ka jawab nahi tha.
+    if (best && STOCK_Q.test(text) && !PRICE_Q.test(text)) {
       const stockLine = best.stock > 0
         ? `Ji haan, ${best.name} available hai${best.stock <= 5 ? `, sirf ${best.stock} piece baqi hain` : ''}.`
         : `Maazrat, ${best.name} ka stock filhal khatam hai.`;

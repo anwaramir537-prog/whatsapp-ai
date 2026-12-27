@@ -82,6 +82,14 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
     + ' ' + (products||[]).map((p)=>`${p.name||''} ${p.price||''}`).join(' ');
   const guard = checkHallucination(txt, pack, text);
   if (!guard.ok) throw new Error('hallucination_guard rejected: ' + guard.rejectedTokens.join(', '));
+  // Price sawal par jawab mein price lazmi: generic 'cost details
+  // par depend karti hai' qabool nahi jab knowledge mein price hai
+  // (2026-12-27 retest: college price 9,999 FAQ mein thi, AI ne
+  // generic jawab diya). Reject -> stored-facts price wala jawab.
+  if (/\b(price|qeemat|rate|kitne|kitna|kitni|cost|charges)\b/i.test(text)
+      && /\d[\d,]{2,}/.test(pack) && !/\d[\d,]{2,}/.test(txt)) {
+    throw new Error('price_grounding: price sawal, jawab mein price nahi');
+  }
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
 

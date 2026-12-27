@@ -18,6 +18,11 @@ const messageSchema = new mongoose.Schema(
     // WhatsApp message id (inbound claim): ek message ka jawab sirf ek
     // handler de sakta hai, chahe do socket/instance chal rahe hon.
     waMessageId: { type: String, default: null },
+    // Global inbound claim: connectedNumber + waMessageId. Ek hi
+    // WhatsApp number do account/instance par connected ho tab bhi
+    // sirf ek handler jawab dega (2026-12-27 retest: PR #70 ke baad
+    // bhi do jawab — claim userId par tha, doosra account nahi ruka).
+    claimKey: { type: String, default: null },
   },
   { timestamps: true }
 );
@@ -27,6 +32,10 @@ messageSchema.index({ userId: 1, createdAt: -1 });
 messageSchema.index(
   { userId: 1, contactId: 1, waMessageId: 1 },
   { unique: true, partialFilterExpression: { waMessageId: { $type: 'string' } } }
+);
+messageSchema.index(
+  { claimKey: 1 },
+  { unique: true, partialFilterExpression: { claimKey: { $type: 'string' } } }
 );
 
 module.exports = mongoose.model('Message', messageSchema);

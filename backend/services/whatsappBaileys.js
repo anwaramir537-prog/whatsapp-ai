@@ -265,7 +265,9 @@ async function initBaileysInner(userId, io, opts = {}) {
       // history filter '[' wale texts pehle hi chhor deta hai)
       try {
         await connectDB();
-        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null });
+        const ownNumber = String(sock.user?.id || '').split('@')[0].split(':')[0];
+        const claimKey = up.key?.id ? `${ownNumber || id}:${up.key.id}` : null;
+        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null, claimKey });
         await Chat.updateOne(
           { userId: id, contactId: from },
           { $setOnInsert: { counters: { total: 0, faq: 0, ai: 0, manual: 0 } }, $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
