@@ -9,6 +9,7 @@ const { maybeWelcomeHook } = require('./welcomeHook');
 const { maybeSendWelcomeVoice } = require('./welcomeVoice');
 const { transcribeAudio, toRomanUrdu } = require('./transcribe');
 const { handleOrderFlow } = require('./orderFlow');
+const { resumePrompt } = require('./orderAgent');
 const { checkPaymentContext, recordPaymentProof } = require('./paymentProofFlow');
 const { alertSeller, needsHuman } = require('./sellerAlert');
 const { handleCustomerCare } = require('./customerCare');
@@ -426,11 +427,20 @@ async function initBaileysInner(userId, io, opts = {}) {
       // Product media: a customer asking for a product picture/video gets
       // the seller's uploaded media for that product, if one matches.
       try {
-        const media = await findMediaForMessage(id, text);
+        // Generic demo/picture maang mein chalti baat ka product
+        // context poster chunta hai; caption ke saath flow resume.
+        let mediaContext = '';
+        let mediaResume = '';
+        try {
+          const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('orderState productContext').lean();
+          mediaContext = chatDoc?.orderState?.product || chatDoc?.orderState?.lastProduct || chatDoc?.productContext?.product || '';
+          mediaResume = resumePrompt(chatDoc?.orderState || null);
+        } catch {}
+        const media = await findMediaForMessage(id, text, mediaContext);
         if (media) {
           try { await sock.presenceSubscribe(presenceJid); } catch {}
           try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
-          const mediaCaption = withHook(media.caption || media.name);
+          const mediaCaption = withHook(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`);
           if (media.kind === 'video') {
             await sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption });
           } else {
@@ -485,9 +495,26 @@ async function initBaileysInner(userId, io, opts = {}) {
 
       // Order booking: step-by-step product/name/address collection.
       try {
-        const flow = await handleOrderFlow({ userId: id, contactId: from, text });
+        const flow = await handleOrderFlow({ userId: id, contactId: from, text, senderPhone: presenceJid, ownPhone: sock.user?.id || '' });
         if (flow) {
           const out = withHook(typeof flow === 'string' ? flow : flow.reply);
+          if (flow.media) {
+            // Demo/picture poster + resume caption, ek hi message.
+            try { await sock.presenceSubscribe(presenceJid); } catch {}
+            try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+            if (flow.media.kind === 'video') {
+              await sock.sendMessage(from, { video: flow.media.data, mimetype: flow.media.mimetype, caption: out });
+            } else {
+              await sock.sendMessage(from, { image: flow.media.data, mimetype: flow.media.mimetype, caption: out });
+            }
+            console.log(`🖼️ Order-flow media sent: ${flow.media.name}`);
+            emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${flow.media.kind}] ${flow.media.name}`, source: 'media' });
+            try {
+              await Message.create({ userId: id, contactId: from, role: 'assistant', text: `[${flow.media.kind}] ${flow.media.name}`, source: 'media' });
+              await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
+            } catch {}
+            return;
+          }
           await sendTypingAndReply(id, from, out, presenceJid);
           console.log('🛒 Order flow reply sent');
           try {
