@@ -8,7 +8,7 @@ const cors = require('cors');
 const morgan = require('morgan');
 const { Server } = require('socket.io');
 const { connectWhatsApp, getStatus, resetWhatsApp, sendMessage, requestPairing } = require('./controllers/whatsappBaileysController');
-const { uploadMiddleware, uploadFAQ, listFAQ, importFAQCSV, createFAQ, updateFAQ, deleteFAQ } = require('./controllers/faqController');
+const { uploadMiddleware, uploadBatchMiddleware, uploadFAQ, uploadFAQBatch, listFAQ, importFAQCSV, createFAQ, updateFAQ, deleteFAQ } = require('./controllers/faqController');
 const { register, login, me } = require('./controllers/authController');
 const { listUsers, activateUser } = require('./controllers/adminController');
 const { subscriptionUploadMiddleware, createSubscriptionPayment, listMySubscriptionPayments, listAdminSubscriptionPayments, getSubscriptionPaymentImage, confirmSubscriptionPayment, rejectSubscriptionPayment } = require('./controllers/subscriptionController');
@@ -74,6 +74,7 @@ app.post('/api/whatsapp/send/:userId', authMiddleware, sendMessage);
 
 // FAQ routes
 app.post('/api/faq/upload/:userId', authMiddleware, uploadMiddleware, uploadFAQ);
+app.post('/api/faq/upload-batch/:userId', authMiddleware, uploadBatchMiddleware, uploadFAQBatch); // 1-100 PDF = ek dataset, agli batch replace
 app.post('/api/faq/import/csv/:userId', authMiddleware, uploadMiddleware, importFAQCSV);
 app.get('/api/faq/:userId', authMiddleware, listFAQ);
 app.post('/api/faq/:userId', authMiddleware, createFAQ);
