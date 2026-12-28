@@ -87,7 +87,7 @@ function isMediaRequest(text) {
 }
 
 // Business/college naam: request/sawal jumla kabhi naam nahi.
-const BUSINESS_STOP = new Set(['demo','picture','photo','poster','bhej','bhejo','bhejein','please','plz','price','rate','qeemat','kitna','kitni','kitne','kya','kaya','mujhe','chahiye','chahye','banvani','banwani','website','hai','hain','de','do','dein','dikhao','dikha','order','confirm','haan','nahi','number','phone','whatsapp']);
+const BUSINESS_STOP = new Set(['demo','picture','photo','poster','bhej','bhejo','bhejein','please','plz','price','rate','qeemat','kitna','kitni','kitne','kya','kaya','mujhe','chahiye','chahye','banvani','banwani','hai','hain','de','do','dein','dikhao','dikha','order','confirm','haan','nahi','number','phone','whatsapp']);
 function isSaneBusinessName(text) {
   const t = String(text || '').trim();
   if (t.length < 2 || t.length > 80 || /\?/.test(t) || isMediaRequest(t) || isBotEcho(t) || GARBAGE_PHRASE.test(t)) return false;
@@ -231,23 +231,23 @@ function nextMissing(state) {
   return 'confirm';
 }
 
-// Service intro: confirm + price + demo/advance sirf tab jab seller
-// ki apni FAQ mein woh baat ho (invent kabhi nahi).
+// Service intro universal hai (Nasir 2026-12-28: seller koi bhi FAQ
+// dal sakta hai, har seller web developer nahi). Demo-first/advance
+// jaisi koi baat hardcode nahi — woh seller ki apni FAQ ka jawab hai,
+// customer poochhe to FAQ/smartReply wahi batayega.
 function serviceIntro(state, faqText = '') {
   const price = state.unitPrice ? ` Price Rs. ${Number(state.unitPrice).toLocaleString('en-PK')} hai.` : '';
-  const demo = /\bdemo\b/i.test(faqText) ? ' Pehle demo bana kar dikhayenge, pasand aye to aage barhenge.' : '';
-  const advance = /advance/i.test(faqText) ? ' Payment aadha advance, baqi tayyar hone par.' : '';
-  return `Bohat shukriya! "${state.product}" note kar liya.${price}${demo}${advance} `;
+  return `Bohat shukriya! "${state.product}" note kar liya.${price} `;
 }
 
 function askFor(step, state) {
   switch (step) {
     case 'product': return 'Bohat shukriya! Main aap ka order note kar leta hun. Aap konsi cheez order karna chahenge? Product ka naam likh dein.';
     case 'quantity': return 'Kitni quantity chahiye? Sirf number likh dein, masalan 1 ya 2.';
-    case 'business': return 'Apne business/college ka naam aur type likh dein, taake demo usi hisaab se banaya jaye.';
+    case 'business': return 'Apna naam ya apne business ka naam likh dein.';
     case 'name': return 'Ab apna naam likh dein, taake parcel par sahi naam likha jaye.';
     case 'address': return 'Shukriya. Ab apna mukammal address likh dein (ghar number, gali/mohalla, sheher), taake delivery asaan ho.';
-    case 'phone': return state.service ? 'Ab apna WhatsApp number likh dein (masalan 03001234567), taake demo aur tafseel bhej sakain.' : 'Ab apna mobile number likh dein (masalan 03001234567), taake delivery wala rabta kar sake.';
+    case 'phone': return state.service ? 'Ab apna WhatsApp number likh dein (masalan 03001234567), taake tafseel bhej sakain.' : 'Ab apna mobile number likh dein (masalan 03001234567), taake delivery wala rabta kar sake.';
     default: return '';
   }
 }
@@ -256,7 +256,7 @@ function confirmText(state) {
   if (state.service) {
     const lines = ['Tafseel ye hai:', `Service: ${state.product}`];
     if (state.unitPrice) lines.push(`Price: Rs. ${Number(state.unitPrice).toLocaleString('en-PK')}`);
-    lines.push(`Business/College: ${state.businessName}`, `WhatsApp: ${state.phone}`);
+    lines.push(`Naam/Business: ${state.businessName}`, `WhatsApp: ${state.phone}`);
     lines.push('', 'Kya ye theek hai? Confirm karne ke liye "haan" likh dein, ya tabdeeli ke liye "nahi" likh dein.');
     return lines.join('\n');
   }
@@ -616,11 +616,11 @@ function transition(state, text, { products = [], productContext = null, faqText
     }
     if (r.unmatched) return unmatchedProduct(next, r.unmatched, products);
   } else if (next.step === 'business') {
-    const bn = clean.replace(/^(mera|meri|hamara|hamari|business ka naam|college ka naam|naam)\s*(hai|:)?\s*/i, '').trim();
+    const bn = clean.replace(/^(mera|meri|hamara|hamari|business ka naam|naam)\s*(hai|:)?\s*/i, '').trim();
     if (!isSaneBusinessName(bn)) {
       next.businessAttempts = (Number(next.businessAttempts) || 0) + 1;
-      if (next.businessAttempts >= 2) return parkIncomplete(next, `Customer ke business/college ka naam 2 koshishon mein nahi mila. Service order pending_contact park hai: ${next.product}. Aap khud rabta karein.`);
-      return { state: next, reply: 'Meharbani karke apne business/college ka naam likh dein, masalan: National Science College, Bagh.', action: null };
+      if (next.businessAttempts >= 2) return parkIncomplete(next, `Customer ka naam/business 2 koshishon mein nahi mila. Service order pending_contact park hai: ${next.product}. Aap khud rabta karein.`);
+      return { state: next, reply: 'Meharbani karke apna naam ya business ka naam likh dein, masalan: Ali Raza.', action: null };
     }
     next.businessName = bn.slice(0, 80); next.businessAttempts = 0;
     if (!next.name) next.name = bn.slice(0, 80);
@@ -695,7 +695,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       };
       return {
         state: { step: 'done', lastOrderNumber: order.orderNumber, lastOrderKey: orderKey(order), lastProduct: next.product, lastService: !!next.service },
-        reply: next.service ? `Mubarak ho! Aap ki booking confirm ho gayi hai. Order number hai: ${order.orderNumber}. Hamari team jald rabta karke demo aur agli tafseel bata degi. Shukriya!` : `Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: ${order.orderNumber}. Hamari team jald hi aap se rabta karke delivery ki tafseel bata degi. Shukriya!`,
+        reply: next.service ? `Mubarak ho! Aap ki booking confirm ho gayi hai. Order number hai: ${order.orderNumber}. Hamari team jald rabta karke agli tafseel bata degi. Shukriya!` : `Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: ${order.orderNumber}. Hamari team jald hi aap se rabta karke delivery ki tafseel bata degi. Shukriya!`,
         action: 'save_order',
         order,
         productContext: null, // order complete — context khatam
