@@ -1,20 +1,13 @@
 const Chat = require('../models/Chat');
 const { getFAQs } = require('./faq');
 const { askAI } = require('./ai');
+const { nameAskFor, todayPKT } = require('../utils/customerName');
 
 // Welcome Hook (Nasir, 2026-12-11): the first time a customer messages on a
 // given day (Pakistan time), the bot first sends a short, powerful hook
 // message written by the AI from the business's own FAQ knowledge, then the
 // normal reply pipeline answers the customer's actual question.
 
-function todayPKT() {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Karachi',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-}
 
 const FALLBACK_HOOK =
   'Assalamu Alaikum! 👋 Khush amdeed! Aap bilkul sahi jagah par aaye hain — ' +
@@ -35,14 +28,9 @@ async function maybeWelcomeHook(userId, contactId, customerText) {
   // jaye to agent izzat se pukarta hai (Wahab bhai / Nadia sister,
   // ambiguous par neutral). Naam pehle se ho ya pehle poochha ho to
   // dobara tang nahi karna.
-  let nameAsk = '';
-  if (!claimed.customerName && !claimed.nameAskedAt) {
-    nameAsk = '\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊';
+  const nameAsk = nameAskFor(claimed, today);
+  if (nameAsk.includes('naam kya hai')) {
     try { await Chat.updateOne({ userId, contactId }, { $set: { nameAskedAt: new Date() } }); } catch {}
-  } else if (claimed.customerName) {
-    const { addressFor } = require('../utils/customerName');
-    const addr = addressFor(claimed.customerName, claimed.addressPref || '');
-    if (addr) nameAsk = `\nKhush amdeed ${addr}!`;
   }
 
   try {
@@ -74,4 +62,4 @@ async function maybeWelcomeHook(userId, contactId, customerText) {
   return FALLBACK_HOOK + nameAsk;
 }
 
-module.exports = { maybeWelcomeHook };
+module.exports = { maybeWelcomeHook, nameAskFor, todayPKT };
