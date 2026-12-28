@@ -20,7 +20,7 @@ const sellerB = [ // physical seller — parcel flow waisa hi
 
 // Exact sequence
 let r = transition(null, 'Mujhe business website chahiye', { products: sellerA, faqText });
-ok(r && /14,999/.test(r.reply) && /demo/i.test(r.reply), 'business website: price+demo');
+ok(r && /14,999/.test(r.reply) && !/demo|advance/i.test(r.reply), 'business website: price, demo/advance hardcode nahi (FAQ ka jawab alag)');
 ok(!/quantity|parcel|delivery|address/i.test(r.reply), 'business website: no quantity/parcel/address');
 ok((r.reply.match(/note kar liya/g) || []).length === 1, 'no repetition');
 ok(r.state.step === 'business' && r.state.service === true, 'step=business service=true');
