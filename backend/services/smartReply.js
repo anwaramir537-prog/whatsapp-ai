@@ -6,6 +6,7 @@ const { fallbackReply } = require('../utils/fallbackReply');
 const { getSellerIdentity } = require('./sellerIdentity');
 const Product = require('../models/Product');
 const { humanFirst } = require('../utils/customerName');
+const { serviceAddressAsk } = require('../utils/addressGuard');
 
 // Universal dynamic FAQ reply (2026-12-26 master prompt).
 // Wrap AI multi-tenant SaaS hai: jawab sirf usi seller ke uploaded
@@ -133,6 +134,7 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
   const pack = ranked.map((r)=>`${r.item?.question||''} ${r.item?.answer||''}`).join(' ')
     + ' ' + (products||[]).map((p)=>`${p.name||''} ${p.price||''}`).join(' ');
   if (inventedClaim(txt, pack)) throw new Error('invented_claim: team/expert dawa data mein nahi');
+  if (serviceAddressAsk(txt, text, products)) throw new Error('service_address: service par address maanga');
   const guard = checkHallucination(txt, pack, text);
   if (!guard.ok) throw new Error('hallucination_guard rejected: ' + guard.rejectedTokens.join(', '));
   // Price sawal par jawab mein price lazmi: generic 'cost details
@@ -224,7 +226,7 @@ async function smartReplyInner({ userId, text, history = [], aiEnabled = true, t
     // Generic AI par bhi wohi guard: number/team ka jhoota dawa ya
     // price sawal par price ka na hona = reject, phir seller data /
     // clarify jawab. Canned sirf tab jab kuch bhi na ho.
-    const bad = !clean || inventedClaim(clean, pack)
+    const bad = !clean || inventedClaim(clean, pack) || serviceAddressAsk(clean, text, products)
       || !checkHallucination(clean, pack, text).ok
       || (/\b(price|qeemat|rate|kitne|kitna|kitni|cost|charges)\b/i.test(text)
         && /\d[\d,]{2,}/.test(pack) && !/\d[\d,]{2,}/.test(clean));
@@ -247,4 +249,4 @@ async function smartReplyInner({ userId, text, history = [], aiEnabled = true, t
   }
 }
 
-module.exports = { smartReply, composeStoredFacts, rankFAQs, productPriceReply, intentClarifyReply, inventedClaim };
+module.exports = { smartReply, composeStoredFacts, rankFAQs, productPriceReply, intentClarifyReply, inventedClaim, serviceAddressAsk };

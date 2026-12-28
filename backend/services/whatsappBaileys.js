@@ -3,7 +3,7 @@ const fs = require('fs');
 const pino = require('pino');
 const { default: makeWASocket, useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage } = require('@whiskeysockets/baileys');
 const { smartReply } = require('./smartReply');
-const { findMediaForMessage } = require('./productMedia');
+const { findMediaForMessage, wantsMedia } = require('./productMedia');
 const { findLinkForMessage } = require('./businessLinks');
 const { maybeWelcomeHook } = require('./welcomeHook');
 const { maybeSendWelcomeVoice } = require('./welcomeVoice');
@@ -437,7 +437,14 @@ async function initBaileysInner(userId, io, opts = {}) {
           mediaContext = chatDoc?.orderState?.product || chatDoc?.orderState?.lastProduct || chatDoc?.productContext?.product || '';
           mediaResume = resumePrompt(chatDoc?.orderState || null);
         } catch {}
-        const media = await findMediaForMessage(id, text, mediaContext);
+        let historyText = '';
+        if (!mediaContext) {
+          try {
+            const recent = await Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean();
+            historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
+          } catch {}
+        }
+        const media = await findMediaForMessage(id, text, mediaContext, historyText);
         if (media) {
           try { await sock.presenceSubscribe(presenceJid); } catch {}
           try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
@@ -459,8 +466,25 @@ async function initBaileysInner(userId, io, opts = {}) {
           } catch {}
           return;
         }
+        if (wantsMedia(text)) {
+          // Media maang par khamoshi kabhi nahi: poster na mile to
+          // saaf batao + konsi picture poochho, ek hi jawab.
+          console.warn('Product media not matched for:', text.slice(0, 80), 'context:', mediaContext || '(history)');
+          const ask = withHook('Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.');
+          await sendTypingAndReply(id, from, ask, presenceJid);
+          try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
+          return;
+        }
       } catch (e) {
-        console.warn('Product media failed:', e?.message || e);
+        console.error('Product media send failed:', e?.message || e);
+        if (wantsMedia(text)) {
+          try {
+            const sorry = 'Maazrat, picture abhi bhejne mein masla aya. Thori dair baad dobara likh dein, main bhej dunga.';
+            await sendTypingAndReply(id, from, sorry, presenceJid);
+            await Message.create({ userId: id, contactId: from, role: 'assistant', text: sorry, source: 'media' });
+          } catch {}
+          return;
+        }
       }
 
 

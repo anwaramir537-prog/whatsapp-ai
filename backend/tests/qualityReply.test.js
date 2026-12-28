@@ -84,7 +84,7 @@ const aiGenericPrice = async () => ({ text: 'College website ki cost aapke proje
 
   // Case 3: picture -> order/care intercept nahi, media pick hota hai
   ok(transition(null, 'College website ki mujhe picture bhej de', { products: PRODUCTS })?.action === 'media_request', 'case3 picture media_request, order/escalate nahi');
-  ok(transition(null, 'College website ki mujhe picture bhej de', { products: [] }) === null, 'case3 khaali products par bhi escalate nahi');
+  ok(transition(null, 'College website ki mujhe picture bhej de', { products: [] })?.action === 'media_request', 'case3 khaali products par bhi media_request, escalate/khamoshi nahi');
   const care = await handleCustomerCare({ userId: 'rich', contactId: 'c', text: 'College website ki mujhe picture bhej de' });
   ok(!care || !care.reply, 'case3 care canned nahi');
   const media = [
@@ -100,7 +100,7 @@ const aiGenericPrice = async () => ({ text: 'College website ki cost aapke proje
   // Case 5: demo, AI down -> demo jawab canned nahi
   r = await smartReply({ userId: 'rich', text: 'Website ka demo bhej do', deps: deps(aiDown) });
   ok(/demo/i.test(r.text) && !CANNED.test(r.text), 'case5 demo smart: ' + r.text);
-  ok(transition(null, 'Website ka demo bhej do', { products: [] }) === null, 'case5 demo order nahi');
+  ok(transition(null, 'Website ka demo bhej do', { products: [] })?.action === 'media_request', 'case5 demo media_request, order/khamoshi nahi');
 
   // Pehle 5 sawal, AI down par bhi smart
   const earlier = [

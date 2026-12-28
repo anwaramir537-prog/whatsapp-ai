@@ -22,7 +22,7 @@ const QTY_WORDS = {
 };
 
 const ORDER_WORDS = /\b(order|book|booking|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|bhej dein|bhej den|bhej do)\b|آرڈر|بکنگ|بھیج/i;
-const WANT_WORDS = /\b(chahiye|chahye|chieay|chaiye|lena hai|leina hai|banvani|banwani|banani|banwana|banwayein)\b/i;
+const WANT_WORDS = /\b(chahiye|chahye|chieay|chaiye|lena hai|leina hai|banvani|banwani|banani|banwana|banwayein)\b|\b(mujay|mujhe|mujhy|muje)\b[^.?!]*\b(ha|hai|chahiye|chahye)\b/i;
 const CANCEL = /\b(cancel|rehne dein|rehne do|nahi chahiye|nahin chahiye|band karein)\b/i;
 const YES = /^(haan|han|ji|yes|theek|theek hai|ok|okay|confirm|bilkul|sahi hai|g)\b/i;
 const NO = /^(nahi|nahin|no|galat|ghalat)\b/i;
@@ -127,7 +127,7 @@ function extractQuantity(text) {
   return null;
 }
 
-const FILLER = /\b(yaar|yar|aapse|aap se|banvani|banwani|banani|banwana|mujhe|mujhy|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
+const FILLER = /\b(yaar|yar|aapse|aap se|banvani|banwani|banani|banwana|mujhe|mujhy|mujay|muje|ha|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
 
 function productHint(text) {
   const hint = String(text || '')
@@ -272,11 +272,7 @@ function confirmText(state) {
 // Media bhejne ke baad flow wahin se resume ho jahan ruka tha.
 function resumePrompt(state) {
   if (!state || !state.step) return '';
-  if (state.step === 'done') {
-    return state.lastOrderNumber
-      ? `Aap ki booking confirm hai, order number ${state.lastOrderNumber}. Hamari team jald rabta karegi.`
-      : 'Hamari team jald rabta karegi.';
-  }
+  if (state.step === 'done') return ''; // purani booking caption mein dobara kabhi nahi (2026-12-28 retest)
   if (state.step === 'confirm') return 'Upar wali tafseel theek hai to "haan" likh dein.';
   if (['product','quantity','business','name','address','phone'].includes(state.step)) return askFor(state.step, state);
   return '';
@@ -414,7 +410,9 @@ function transition(state, text, { products = [], productContext = null, faqText
         resume,
       };
     }
-    return null; // koi context nahi — FAQ/smartReply demo ki maloomat de
+    // Context na ho tab bhi khamoshi nahi: media maang ka jawab lazmi,
+    // konsi picture chahiye ye poochho (2026-12-28: demo maang par koi jawab nahi aya).
+    return { state: state || null, reply: 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.', action: 'media_request', mediaProduct: '', resume: '' };
   }
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
