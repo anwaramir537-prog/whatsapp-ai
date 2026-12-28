@@ -83,7 +83,7 @@ const aiGenericPrice = async () => ({ text: 'College website ki cost aapke proje
   ok(/9,?999/.test(r.text), 'case2 generic AI reject, price aya: ' + r.text);
 
   // Case 3: picture -> order/care intercept nahi, media pick hota hai
-  ok(transition(null, 'College website ki mujhe picture bhej de', { products: PRODUCTS }) === null, 'case3 picture order agent nahi rokta');
+  ok(transition(null, 'College website ki mujhe picture bhej de', { products: PRODUCTS })?.action === 'media_request', 'case3 picture media_request, order/escalate nahi');
   ok(transition(null, 'College website ki mujhe picture bhej de', { products: [] }) === null, 'case3 khaali products par bhi escalate nahi');
   const care = await handleCustomerCare({ userId: 'rich', contactId: 'c', text: 'College website ki mujhe picture bhej de' });
   ok(!care || !care.reply, 'case3 care canned nahi');
