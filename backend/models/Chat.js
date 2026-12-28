@@ -9,6 +9,9 @@ const chatSchema = new mongoose.Schema(
     welcomeVoiceSentAt: { type: Date, default: null }, // one-time welcome voice note claim
     orderState: { type: Object, default: null }, // order booking step-by-step state
     productContext: { type: Object, default: null }, // last recognized product (per customer, DB-backed, 24h expiry)
+    customerName: { type: String, default: null }, // welcome mein poochha gaya naam
+    addressPref: { type: String, default: null }, // 'bhai'|'sister'|'neutral' customer correction
+    nameAskedAt: { type: Date, default: null }, // naam sirf ek dafa poochho
     lastAlertAt: { type: Date, default: null },
     followUpSentAt: { type: Date, default: null },
     humanHandoverUntil: { type: Date, default: null },

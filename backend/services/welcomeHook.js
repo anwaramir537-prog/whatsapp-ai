@@ -31,6 +31,20 @@ async function maybeWelcomeHook(userId, contactId, customerText) {
   );
   if (!claimed) return null;
 
+  // Naam sirf ek dafa, pyar se poochho (Nasir 2026-12-28): naam mil
+  // jaye to agent izzat se pukarta hai (Wahab bhai / Nadia sister,
+  // ambiguous par neutral). Naam pehle se ho ya pehle poochha ho to
+  // dobara tang nahi karna.
+  let nameAsk = '';
+  if (!claimed.customerName && !claimed.nameAskedAt) {
+    nameAsk = '\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊';
+    try { await Chat.updateOne({ userId, contactId }, { $set: { nameAskedAt: new Date() } }); } catch {}
+  } else if (claimed.customerName) {
+    const { addressFor } = require('../utils/customerName');
+    const addr = addressFor(claimed.customerName, claimed.addressPref || '');
+    if (addr) nameAsk = `\nKhush amdeed ${addr}!`;
+  }
+
   try {
     const faqs = await getFAQs(userId, 15);
     const facts = (faqs || [])
@@ -53,11 +67,11 @@ async function maybeWelcomeHook(userId, contactId, customerText) {
         '- Do not answer the customer question itself; the hook comes first, the answer follows separately.',
     });
     const clean = String(hook || '').trim().slice(0, 500);
-    if (clean) return clean;
+    if (clean) return clean + nameAsk;
   } catch (e) {
     console.warn('Welcome hook AI failed:', e?.message || e);
   }
-  return FALLBACK_HOOK;
+  return FALLBACK_HOOK + nameAsk;
 }
 
 module.exports = { maybeWelcomeHook };
