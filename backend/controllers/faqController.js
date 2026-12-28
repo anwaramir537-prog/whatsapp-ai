@@ -4,6 +4,7 @@ const { upsertFAQs, replaceFAQs, invalidateFAQCache } = require('../services/faq
 const { connectDB } = require('../db');
 const { parseFAQCSVWithReport } = require('../utils/csv');
 const { extractQAWithReport } = require('../utils/pdfFaq');
+const { uploadPdfBatch } = require('../services/pdfDataset');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -20,6 +21,32 @@ async function saveFAQs(userId, items, merge) {
 }
 
 exports.uploadMiddleware = upload.single('file');
+exports.uploadBatchMiddleware = upload.array('files', 100);
+
+// Ek PDF parse karke sawal-jawab nikalo (batch service ke liye).
+async function parsePdfFile(file) {
+  const parser = new PDFParse({ data: file.buffer });
+  const data = await parser.getText();
+  try { await parser.destroy(); } catch {}
+  return extractQAWithReport(data.text || '');
+}
+
+// Batch upload: 1-100 PDF = EK active dataset. Agli batch purane PDF
+// dataset ko replace + cache saaf; manual FAQ mehfooz. Ek bhi PDF
+// corrupt ho to purana working data chalta rehta hai.
+exports.uploadFAQBatch = async (req, res) => {
+  try {
+    await connectDB();
+    const userId = String(req.params.userId);
+    if (req.user?.id !== userId) return res.status(403).json({ error: 'forbidden' });
+    const files = (req.files || []).filter((f) => (f.originalname || '').toLowerCase().endsWith('.pdf'));
+    if (!files.length) return res.status(400).json({ error: 'PDF files required (field: files)' });
+    const r = await uploadPdfBatch(userId, files.map((f) => ({ name: f.originalname, buffer: f.buffer })), { parseFile: parsePdfFile });
+    res.json({ ok: true, mode: 'pdf-dataset-replace', datasetId: r.datasetId, files: r.files, duplicateFiles: r.duplicateFiles, imported: r.imported, removedOld: r.removedOld, skippedManual: r.skippedManual, cacheVersion: r.cacheVersion });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e?.message || 'batch upload failed', reason: e.reason || null, file: e.file || null, imported: 0 });
+  }
+};
 
 exports.uploadFAQ = async (req, res) => {
   try {
@@ -84,6 +111,12 @@ exports.uploadFAQ = async (req, res) => {
       });
     }
     const merge = (req.query?.merge === '1') || (req.query?.merge === 'true');
+    // PDF (merge na ho to) = naya active dataset: purani PDF entries
+    // saaf + cache clean, manual FAQ mehfooz.
+    if (!merge && name.endsWith('.pdf')) {
+      const r = await uploadPdfBatch(userId, [{ name: req.file.originalname, buffer: req.file.buffer }], { parseFile: async () => extraction });
+      return res.json({ ok: true, mode: 'pdf-dataset-replace', datasetId: r.datasetId, inserted: r.imported, removedOld: r.removedOld, skippedManual: r.skippedManual, cacheVersion: r.cacheVersion, imported: items.length, extracted: extraction.extracted, rejected: extraction.rejected, ambiguous: extraction.ambiguous, duplicates: extraction.duplicates });
+    }
     const saved = await saveFAQs(userId, items, merge);
     res.json({
       ok: true, mode: merge ? 'merge' : 'replace',
@@ -140,7 +173,7 @@ exports.createFAQ = async (req, res) => {
     const { question, answer } = req.body || {};
     if (!question || !answer) return res.status(400).json({ error: 'question and answer required' });
     const FAQ = require('../models/FAQ');
-    const doc = await FAQ.create({ userId, question, answer });
+    const doc = await FAQ.create({ userId, question, answer, source: 'manual' });
     invalidateFAQCache(userId);
     res.json({ ok: true, item: { id: doc._id.toString(), question: doc.question, answer: doc.answer } });
   } catch (e) {
