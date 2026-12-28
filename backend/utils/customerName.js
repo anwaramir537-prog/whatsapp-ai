@@ -64,4 +64,26 @@ function humanFirst(text, address) {
   return `Ji ${address}, ${body.charAt(0).toLowerCase()}${body.slice(1)}`;
 }
 
-module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName };
+function todayPKT(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(date);
+}
+
+// Welcome naam wali line: naam na ho to roz ke pehle message par
+// poochho (pehle sirf zindagi mein ek dafa tha — naam na mile to
+// bot kabhi dobara nahi poochhta tha, Nasir 2026-12-29). Naam ho
+// to izzat se pukaro, dobara kabhi na poochho.
+function nameAskFor(claimed, today) {
+  if (!claimed) return '';
+  if (!claimed.customerName) {
+    const askedDay = claimed.nameAskedAt ? todayPKT(new Date(claimed.nameAskedAt)) : '';
+    return askedDay !== today
+      ? '\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊'
+      : '';
+  }
+  const addr = addressFor(claimed.customerName, claimed.addressPref || '');
+  return addr ? `\nKhush amdeed ${addr}!` : '';
+}
+
+module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, nameAskFor, todayPKT };

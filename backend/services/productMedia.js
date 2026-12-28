@@ -93,22 +93,27 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     const own = new Set([it.name, ...(it.keywords || [])].filter(Boolean).flatMap(termTokens));
     for (const t of own) tokenOwners.set(t, (tokenOwners.get(t) || 0) + 1);
   }
-  const termScore = (term, tokenSet) => {
-    const tt = termTokens(term);
-    if (!tt.length) return 0;
-    const hit = tt.filter((t) => tokenSet.has(t));
+  // Score item ke TAMAM naam/keyword lafzon par: mile hue lafz +
+  // khaas lafz ka bonus. Qualify tab jab khaas lafz mile YA 2+ lafz
+  // milein ("college website" — dono lafz doosri media/video mein
+  // bhi hon tab bhi saaf pehchan hai; 2026-12-29 done-state retest
+  // mein yehi maang null ho kar khamoshi bani thi). Akela aam lafz
+  // ("website") kabhi qualify nahi — ad video wali ghalti wapas
+  // nahi ayegi.
+  const itemScore = (it, tokenSet) => {
+    const own = new Set([it.name, ...(it.keywords || [])].filter(Boolean).flatMap(termTokens));
+    const hit = [...own].filter((t) => tokenSet.has(t));
     if (!hit.length) return 0;
-    const distinctive = hit.some((t) => tokenOwners.get(t) === 1);
-    if (hit.length === tt.length && (tt.length > 1 || distinctive)) return 1;
-    return distinctive ? hit.length / tt.length : 0;
+    const distinctiveHits = hit.filter((t) => tokenOwners.get(t) === 1).length;
+    if (!distinctiveHits && hit.length < 2) return 0;
+    return hit.length + distinctiveHits;
   };
 
+  const sig = (it) => [it.name, ...(it.keywords || [])].join('|').toLowerCase();
   const scored = [];
   for (const it of eligible) {
-    const terms = [it.name, ...(it.keywords || [])].filter(Boolean);
-    let score = 0;
-    for (const term of terms) score = Math.max(score, termScore(term, msg));
-    if (score >= 0.6) scored.push({ item: it, score });
+    const score = itemScore(it, msg);
+    if (score > 0) scored.push({ item: it, score });
   }
 
   if (scored.length) {
@@ -116,6 +121,9 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     const top = scored[0].score;
     const tied = scored.filter((s) => top - s.score < 0.01);
     if (tied.length === 1) return tied[0].item;
+    // Duplicate upload (aik hi naam/keywords dobara) par andaza
+    // nahi, wohi poster hai — pehla bhej do, khamoshi nahi.
+    if (tied.every((s) => sig(s.item) === sig(tied[0].item))) return tied[0].item;
     // Barabar score par chalti baat ka context faisla karega; context
     // bhi na mile to andaze se pehli media nahi — null, taake bot
     // saaf poochhe konsi picture chahiye.
@@ -124,7 +132,7 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
       const byContext = tied
         .map((s) => ({
           ...s,
-          ctxScore: Math.max(0, ...[s.item.name, ...(s.item.keywords || [])].filter(Boolean).map((term) => termScore(term, ctx))),
+          ctxScore: itemScore(s.item, ctx),
         }))
         .sort((a, b) => b.ctxScore - a.ctxScore);
       if (byContext[0].ctxScore > 0 && byContext[0].ctxScore - byContext[1].ctxScore >= 0.01) return byContext[0].item;
@@ -149,18 +157,17 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
   const ctxTokens = [...new Set(tokens(contextProduct).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)))];
   if (ctxTokens.length) {
     const ctxSet = new Set(ctxTokens);
-    let best = null;
-    let second = 0;
-    for (const it of eligible) {
-      const terms = [it.name, ...(it.keywords || [])].filter(Boolean);
-      let score = 0;
-      for (const term of terms) score = Math.max(score, termScore(term, ctxSet));
-      if (score < 0.34) continue;
-      if (!best || score > best.score) { second = best ? best.score : second; best = { item: it, score }; }
-      else if (score > second) second = score;
-    }
+    const ctxScored = eligible
+      .map((it) => ({ item: it, score: itemScore(it, ctxSet) }))
+      .filter((s) => s.score > 0)
+      .sort((a, b) => b.score - a.score);
+    if (!ctxScored.length) return null;
+    const tiedCtx = ctxScored.filter((s) => ctxScored[0].score - s.score < 0.01);
+    if (tiedCtx.length === 1) return tiedCtx[0].item;
+    // Duplicate poster tie = wohi poster, pehla bhej do.
+    if (tiedCtx.every((s) => sig(s.item) === sig(tiedCtx[0].item))) return tiedCtx[0].item;
     // Barabar context score = andaza nahi, honest fallback.
-    return best && best.score - second >= 0.01 ? best.item : null;
+    return null;
   }
 
   // Media asked for but no product named: with a single eligible item
@@ -176,9 +183,18 @@ async function findMediaForMessage(userId, text, contextProduct = '', historyTex
   // "Demo bhej do" par poster ruk jata tha (2026-12-28 retest).
   if (!contextProduct && historyText) contextProduct = historyText;
   if (!wantsMedia(text)) return null;
-  const items = await ProductMedia.find({ userId }).lean();
+  // Pehle sirf metadata (naam/keywords/kind) — har media ka data
+  // (ad video ke MBs) har maang par load karna slow/crash risk hai.
+  // Chuni hui media ka data alag se lo; data khaali ho to null,
+  // taake caller honest text bhejay, khamoshi nahi.
+  const items = await ProductMedia.find({ userId }).select('-data').lean();
   const picked = pickMedia(items, text, contextProduct, historyText);
-  return picked ? withBuffer(picked) : null;
+  if (!picked) return null;
+  const full = picked._id
+    ? await ProductMedia.findById(picked._id).lean()
+    : picked;
+  if (!full || !full.data || !full.data.length) return null;
+  return withBuffer(full);
 }
 
 module.exports = { findMediaForMessage, wantsMedia, requestedKind, pickMedia };

@@ -27,7 +27,7 @@ const Product = require('../models/Product');
 const ProductMedia = require('../models/ProductMedia');
 const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
-const { extractCustomerName, extractAddressCorrection, addressFor } = require('../utils/customerName');
+const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst } = require('../utils/customerName');
 
 let CURRENT_LOG_LEVEL = process.env.LOG_LEVEL || process.env.BAILEYS_LOG_LEVEL || 'info';
 
@@ -421,6 +421,26 @@ async function initBaileysInner(userId, io, opts = {}) {
         return out;
       };
 
+      // Naam/memory HAR path se pehle: pehle naam sirf smart-reply
+      // path mein save hota tha, order flow mein "Wahab" business
+      // naam ban kar reh jata tha aur bot naam bhool jata tha
+      // (Nasir 2026-12-29: male/female pehchanta nahi, memory theek
+      // nahi). Ab naam Chat mein save + har jawab mein izzat wala
+      // address (Wahab bhai / Nadia sister / ambiguous neutral).
+      let customerAddressEarly = '';
+      try {
+        const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState').lean();
+        const correction = extractAddressCorrection(text);
+        const askedName = (!!chatDoc?.nameAskedAt || ['name', 'business'].includes(chatDoc?.orderState?.step)) && !chatDoc?.customerName;
+        const name = extractCustomerName(text, { asked: askedName });
+        const set = {};
+        if (name) set.customerName = name;
+        if (correction) set.addressPref = correction;
+        if (Object.keys(set).length) await Chat.updateOne({ userId: id, contactId: from }, { $set: set }, { upsert: true });
+        customerAddressEarly = addressFor(name || chatDoc?.customerName || '', correction || chatDoc?.addressPref || '');
+      } catch {}
+      const withAddress = (t) => humanFirst(t, customerAddressEarly);
+
       // Welcome voice alag se NAHI bhejte (ek inbound = ek jawab +
       // usi jawab ki voice note). Pehle hook + welcome voice + jawab
       // + TTS = 3-4 messages ban jate thay (2026-12-27 live bug).
@@ -448,12 +468,16 @@ async function initBaileysInner(userId, io, opts = {}) {
         if (media) {
           try { await sock.presenceSubscribe(presenceJid); } catch {}
           try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
-          const mediaCaption = withHook(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`);
-          if (media.kind === 'video') {
-            await sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          } else {
-            await sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          }
+          const mediaCaption = withHook(withAddress(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`));
+          // Media send latak jaye to customer khamoshi mein na rahe:
+          // 20s timeout ke baad catch honest text bhejega.
+          const sendMedia = media.kind === 'video'
+            ? sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption })
+            : sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
+          await Promise.race([
+            sendMedia,
+            new Promise((_, reject) => setTimeout(() => reject(new Error('media send timeout')), 20000)),
+          ]);
           console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
           try {
@@ -470,8 +494,11 @@ async function initBaileysInner(userId, io, opts = {}) {
           // Media maang par khamoshi kabhi nahi: poster na mile to
           // saaf batao + konsi picture poochho, ek hi jawab.
           console.warn('Product media not matched for:', text.slice(0, 80), 'context:', mediaContext || '(history)');
-          const ask = withHook('Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.');
-          await sendTypingAndReply(id, from, ask, presenceJid);
+          const ask = withHook(mediaContext
+            ? 'Maazrat, is ki picture abhi mere paas available nahi hai. Koi aur sawal ho to likh dein, main jawab deta hun.'
+            : 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.');
+          try { await sendTypingAndReply(id, from, ask, presenceJid); }
+          catch { await sock.sendMessage(from, { text: ask }); }
           try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
           return;
         }
@@ -480,7 +507,8 @@ async function initBaileysInner(userId, io, opts = {}) {
         if (wantsMedia(text)) {
           try {
             const sorry = 'Maazrat, picture abhi bhejne mein masla aya. Thori dair baad dobara likh dein, main bhej dunga.';
-            await sendTypingAndReply(id, from, sorry, presenceJid);
+            try { await sendTypingAndReply(id, from, sorry, presenceJid); }
+            catch { await sock.sendMessage(from, { text: sorry }); }
             await Message.create({ userId: id, contactId: from, role: 'assistant', text: sorry, source: 'media' });
           } catch {}
           return;
@@ -522,7 +550,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       try {
         const flow = await handleOrderFlow({ userId: id, contactId: from, text, senderPhone: presenceJid, ownPhone: sock.user?.id || '' });
         if (flow) {
-          const out = withHook(typeof flow === 'string' ? flow : flow.reply);
+          const out = withHook(withAddress(typeof flow === 'string' ? flow : flow.reply));
           if (flow.media) {
             // Demo/picture poster + resume caption, ek hi message.
             try { await sock.presenceSubscribe(presenceJid); } catch {}
