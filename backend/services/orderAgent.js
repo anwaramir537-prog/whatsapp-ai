@@ -76,6 +76,28 @@ function isSaneAddress(text) {
   return true;
 }
 
+// Demo/picture maang har stage par media hai, field ka jawab nahi
+// (2026-12-28 retest: "Demo bhej de please" business naam ban gaya tha,
+// booking ke baad "Demo ki picture bhejo" par picture nahi gayi).
+const MEDIA_WORDS_RE = /\b(picture|pictures|photo|photos|foto|fotos|pic|pics|image|images|video|videos|vedio|vedios|poster|sample|tasveer|tasaveer|tasvir|tasver)\b/i;
+const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|please|plz)\b|\b(bhej|bhejo|dikha|dikhao)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!]?\s*$)/i;
+function isMediaRequest(text) {
+  const t = String(text || '');
+  return MEDIA_WORDS_RE.test(t) || DEMO_REQUEST.test(t);
+}
+
+// Business/college naam: request/sawal jumla kabhi naam nahi.
+const BUSINESS_STOP = new Set(['demo','picture','photo','poster','bhej','bhejo','bhejein','please','plz','price','rate','qeemat','kitna','kitni','kitne','kya','kaya','mujhe','chahiye','chahye','banvani','banwani','website','hai','hain','de','do','dein','dikhao','dikha','order','confirm','haan','nahi','number','phone','whatsapp']);
+function isSaneBusinessName(text) {
+  const t = String(text || '').trim();
+  if (t.length < 2 || t.length > 80 || /\?/.test(t) || isMediaRequest(t) || isBotEcho(t) || GARBAGE_PHRASE.test(t)) return false;
+  if (normalizePhone(t)) return false; // number naam nahi
+  const words = t.toLowerCase().replace(/[^\p{L}\s'&-]/gu, ' ').split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 7) return false;
+  if (words.some((w) => BUSINESS_STOP.has(w))) return false;
+  return true;
+}
+
 // Money decisions the agent must never make alone.
 const ESCALATION = [
   { reason: 'Customer discount maang raha hai.', re: /\b(discount|kam kar|kam karo|qeemat kam|price kam|offer lagao|sasta)\b/i },
@@ -247,6 +269,19 @@ function confirmText(state) {
   return lines.join('\n');
 }
 
+// Media bhejne ke baad flow wahin se resume ho jahan ruka tha.
+function resumePrompt(state) {
+  if (!state || !state.step) return '';
+  if (state.step === 'done') {
+    return state.lastOrderNumber
+      ? `Aap ki booking confirm hai, order number ${state.lastOrderNumber}. Hamari team jald rabta karegi.`
+      : 'Hamari team jald rabta karegi.';
+  }
+  if (state.step === 'confirm') return 'Upar wali tafseel theek hai to "haan" likh dein.';
+  if (['product','quantity','business','name','address','phone'].includes(state.step)) return askFor(state.step, state);
+  return '';
+}
+
 function applyProduct(state, hint, products) {
   const matched = matchProduct(hint, products);
   if (matched) {
@@ -310,7 +345,7 @@ function orderKey(o) {
 
 // Context product se order shuru karo. Price/stock seller ki list se
 // dobara liye jate hain (applyProduct), context se kabhi nahi.
-function startFromContext(context, products, { quantity = null, address = '', faqText = '', now = Date.now() } = {}) {
+function startFromContext(context, products, { quantity = null, address = '', faqText = '', now = Date.now(), senderPhone = null } = {}) {
   const matched = resolveContextProduct(context, products, now);
   if (!matched) return null;
   const next = blankState();
@@ -322,6 +357,7 @@ function startFromContext(context, products, { quantity = null, address = '', fa
   if (quantity) next.quantity = quantity;
   else if (context.quantity) next.quantity = context.quantity;
   if (address) next.address = address;
+  if (!next.phone && senderPhone) next.phone = senderPhone;
   next.step = nextMissing(next);
   const intro = next.service ? serviceIntro(next, faqText)
     : `Bohat shukriya! "${next.product}"${next.quantity ? ` x ${next.quantity}` : ''} note kar liya. `;
@@ -346,20 +382,40 @@ function ambiguousReply(candidates) {
 // Pure state machine. state=null means no active order.
 // Returns { state, reply, action, order?, escalateReason? } or null when
 // this message is not order-related (let FAQ/smart reply handle it).
-function transition(state, text, { products = [], productContext = null, faqText = '', now = Date.now() } = {}) {
+function transition(state, text, { products = [], productContext = null, faqText = '', now = Date.now(), senderPhone = '', ownPhone = '' } = {}) {
   const clean = String(text || '').trim();
   const active = state && state.step && state.step !== 'done' && state.step !== 'escalated';
   const contextProduct = resolveContextProduct(productContext, products, now);
   const candidates = resolveCandidates(productContext, products, now);
-  // Demo maang order nahi hai: "Demo bhej de" ko product-not-found
-  // bana kar escalate karna ghalat tha (2026-12-27 retest). Demo
-  // ka jawab FAQ/smartReply dega, order agent beech mein nahi.
-  if (!active && /\bdemo\b/i.test(clean)) return null;
-  // Picture/photo/video maang bhi order nahi hai: "College website
-  // ki picture bhej de" ko order samajh kar product-not-found /
-  // availability escalate karna ghalat tha (2026-12-27 retest).
-  // Tasveer product-media bhejega, warna smartReply jawab dega.
-  if (!active && /\b(picture|pictures|photo|photos|foto|pic|pics|image|images|video|videos|vedio|tasveer|tasaveer|tasvir|tasver)\b/i.test(clean)) return null;
+  // Seller ka apna (connected/demo) number kabhi customer ka number nahi
+  // (2026-12-28 summary mein WhatsApp: seller number aa gaya tha).
+  // Asal sender JID mile to wohi customer number hai, warna poochho.
+  const own = normalizePhone(String(ownPhone || '').split('@')[0]);
+  const senderRaw = normalizePhone(String(senderPhone || '').split('@')[0]);
+  const sender = senderRaw && senderRaw !== own ? senderRaw : null;
+  if (state && state.phone && own && normalizePhone(state.phone) === own) {
+    state = { ...state, phone: '' }; // purani state mein seller number saaf
+  }
+  // Demo/picture maang HAR stage par media hai — mid-order field
+  // capture nahi khayegi, confirm/booking ke baad bhi picture jayegi.
+  // WhatsApp layer pehle poster bhejta hai; yahan tab aata hai jab
+  // poster na mile (ya Chat Test), to saaf batao + flow resume karo.
+  if (isMediaRequest(clean)) {
+    const mediaProduct = (state && (state.product || state.lastProduct)) ||
+      (contextProduct && contextProduct.name) ||
+      (() => { const h = productHint(clean); const m = h ? matchProduct(h, products) : null; return m ? m.name : ''; })();
+    if (active || (state && state.step === 'done') || mediaProduct) {
+      const resume = resumePrompt(state);
+      return {
+        state: state || null,
+        reply: `Maazrat, is ki picture abhi mere paas available nahi hai.${resume ? ' ' + resume : ''}`,
+        action: 'media_request',
+        mediaProduct,
+        resume,
+      };
+    }
+    return null; // koi context nahi — FAQ/smartReply demo ki maloomat de
+  }
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
   // confirm ke baad dobara "haan"/summary par order dobara confirm
@@ -400,7 +456,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       const chosen = matchProduct(clean, products);
       if (chosen && candidates.some((p) => p.name === chosen.name)) {
         const ctx = rememberProduct(null, chosen, { explicitChange: true, now });
-        return startFromContext(ctx, products, { quantity: parsed.quantity || 1, now });
+        return startFromContext(ctx, products, { quantity: parsed.quantity || 1, now, senderPhone: sender });
       }
     }
 
@@ -419,6 +475,7 @@ function transition(state, text, { products = [], productContext = null, faqText
         next.step = 'product';
         return { state: next, reply: `Maazrat, "${r.outOfStock}" ka stock filhal khatam hai. Aap koi aur cheez order karna chahenge? Product ka naam likh dein.`, action: null, productContext: ctx };
       }
+      if (!next.phone && sender) next.phone = sender;
       next.step = nextMissing(next);
       const intro = next.service ? serviceIntro(next, faqText)
         : `Bohat shukriya! "${next.product}"${next.quantity ? ` x ${next.quantity}` : ''} note kar liya. `;
@@ -437,7 +494,7 @@ function transition(state, text, { products = [], productContext = null, faqText
           return { ...amb, productContext: { ...productContext, awaitingClarification: true } };
         }
         return startFromContext(productContext, products, {
-          faqText,
+          faqText, senderPhone: sender,
           // Address ke number (House 12, Gali 3) quantity nahi hain —
           // seedha address aye to quantity alag se poochho.
           quantity: qtyOnly || (isSaneAddress(clean) ? null : parsed.quantity),
@@ -459,6 +516,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       }
       if (r.unmatched) return unmatchedProduct(next, r.unmatched, products);
     }
+    if (!next.phone && sender) next.phone = sender;
     next.step = nextMissing(next);
     const intro = next.service ? serviceIntro(next, faqText)
       : next.product
@@ -523,7 +581,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       return { ...amb, state: next, productContext: { ...productContext, awaitingClarification: true } };
     }
     const qty = extractQuantity(clean);
-    return startFromContext(productContext, products, { quantity: qty || next.quantity, now });
+    return startFromContext(productContext, products, { quantity: qty || next.quantity, now, senderPhone: sender });
   }
 
   // Parked order (number na milne par seller ko alert gaya tha): customer
@@ -559,7 +617,7 @@ function transition(state, text, { products = [], productContext = null, faqText
     if (r.unmatched) return unmatchedProduct(next, r.unmatched, products);
   } else if (next.step === 'business') {
     const bn = clean.replace(/^(mera|meri|hamara|hamari|business ka naam|college ka naam|naam)\s*(hai|:)?\s*/i, '').trim();
-    if (bn.length < 2 || /^\d+$/.test(bn) || isBotEcho(clean) || GARBAGE_PHRASE.test(clean)) {
+    if (!isSaneBusinessName(bn)) {
       next.businessAttempts = (Number(next.businessAttempts) || 0) + 1;
       if (next.businessAttempts >= 2) return parkIncomplete(next, `Customer ke business/college ka naam 2 koshishon mein nahi mila. Service order pending_contact park hai: ${next.product}. Aap khud rabta karein.`);
       return { state: next, reply: 'Meharbani karke apne business/college ka naam likh dein, masalan: National Science College, Bagh.', action: null };
@@ -586,6 +644,9 @@ function transition(state, text, { products = [], productContext = null, faqText
     next.address = clean; next.addressAttempts = 0;
   } else if (next.step === 'phone') {
     const phone = normalizePhone(clean);
+    if (phone && own && phone === own) {
+      return { state: next, reply: 'Ye hamara apna number hai. Meharbani karke apna WhatsApp number likh dein, masalan: 03001234567.', action: null };
+    }
     if (!phone) {
       next.phoneAttempts = (Number(next.phoneAttempts) || 0) + 1;
       if (next.phoneAttempts === 1) {
@@ -633,7 +694,7 @@ function transition(state, text, { products = [], productContext = null, faqText
         parkedOrderId: next.parkedOrderId || null,
       };
       return {
-        state: { step: 'done', lastOrderNumber: order.orderNumber, lastOrderKey: orderKey(order) },
+        state: { step: 'done', lastOrderNumber: order.orderNumber, lastOrderKey: orderKey(order), lastProduct: next.product, lastService: !!next.service },
         reply: next.service ? `Mubarak ho! Aap ki booking confirm ho gayi hai. Order number hai: ${order.orderNumber}. Hamari team jald rabta karke demo aur agli tafseel bata degi. Shukriya!` : `Mubarak ho! Aap ka order confirm ho gaya hai. Aap ka order number hai: ${order.orderNumber}. Hamari team jald hi aap se rabta karke delivery ki tafseel bata degi. Shukriya!`,
         action: 'save_order',
         order,
@@ -644,9 +705,19 @@ function transition(state, text, { products = [], productContext = null, faqText
       const fresh = blankState();
       return { state: fresh, reply: 'Koi baat nahi, dobara shuru karte hain. ' + askFor('product', fresh), action: null };
     }
-    return { state: next, reply: 'Meharbani karke "haan" likh kar confirm karein, ya "nahi" likh kar dobara shuru karein.', action: null };
+    // Summary mein number ki correction: naya number aye to wohi save,
+    // summary dobara (seller ka apna number kabhi nahi).
+    const corrected = normalizePhone(clean);
+    if (corrected && corrected !== own && corrected !== next.phone) {
+      next.phone = corrected;
+      return { state: next, reply: confirmText(next), action: null };
+    }
+    // Confirm prompt sirf EK dafa (summary mein). Doosra prompt nahi —
+    // sawal ho to FAQ/smartReply jawab de, state confirm par rehti hai.
+    return null;
   }
 
+  if (!next.phone && sender) next.phone = sender;
   next.step = nextMissing(next);
   // Summary dikhane se pehle bhi naam/address dobara check — garbage
   // state kabhi confirm screen tak na pahunche.
@@ -658,6 +729,10 @@ function transition(state, text, { products = [], productContext = null, faqText
     next.step = 'address'; next.address = '';
     return { state: next, reply: 'Address thora mukammal likh dein (ghar number, gali/mohalla, sheher), taake delivery mein mushkil na ho.', action: null };
   }
+  if (next.step === 'confirm' && next.service && !isSaneBusinessName(next.businessName)) {
+    next.step = 'business'; next.businessName = '';
+    return { state: next, reply: askFor('business', next), action: null };
+  }
   return {
     state: next,
     reply: next.step === 'confirm' ? confirmText(next) : askFor(next.step, next),
@@ -668,4 +743,5 @@ function transition(state, text, { products = [], productContext = null, faqText
 module.exports = {
   parseOrderIntent, matchProduct, normalizePhone, makeOrderNumber,
   needsEscalation, isStatusQuery, extractQuantity, transition, isBotEcho, isSaneName, isSaneAddress,
+  isMediaRequest, isSaneBusinessName, resumePrompt,
 };
