@@ -27,6 +27,7 @@ const Product = require('../models/Product');
 const ProductMedia = require('../models/ProductMedia');
 const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
+const { extractCustomerName, extractAddressCorrection, addressFor } = require('../utils/customerName');
 
 let CURRENT_LOG_LEVEL = process.env.LOG_LEVEL || process.env.BAILEYS_LOG_LEVEL || 'info';
 
@@ -585,7 +586,21 @@ async function initBaileysInner(userId, io, opts = {}) {
       // Welcome hook ja chuka hai to smart reply ko history mein dikhao,
       // warna woh pehla message samajh kar dobara salam/welcome bhejta
       // hai aur customer ko welcome do dafa milta hai (2026-12-26).
-      const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold });
+      // Naam/address: customer naam bataye ya correction de to Chat
+      // mein save (conversation history aur naam dataset replace se
+      // kabhi delete nahi hote — sirf FAQ knowledge+cache badalta hai).
+      let customerAddress = '';
+      try {
+        const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt').lean();
+        const correction = extractAddressCorrection(text);
+        const name = extractCustomerName(text, { asked: !!chatDoc?.nameAskedAt && !chatDoc?.customerName });
+        const set = {};
+        if (name) set.customerName = name;
+        if (correction) set.addressPref = correction;
+        if (Object.keys(set).length) await Chat.updateOne({ userId: id, contactId: from }, { $set: set }, { upsert: true });
+        customerAddress = addressFor(name || chatDoc?.customerName || '', correction || chatDoc?.addressPref || '');
+      } catch {}
+      const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold, customerAddress });
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
       const outText = withHook(reply.text);
