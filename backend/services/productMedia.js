@@ -44,7 +44,8 @@ function withBuffer(item) {
 // Find the product media a customer is asking for, or null.
 // A match needs media intent (picture/video/photo/tasveer...) plus the
 // product's name (or most of its name + keyword tokens) in the message.
-function pickMedia(items, text, contextProduct = '') {
+function pickMedia(items, text, contextProduct = '', historyText = '') {
+  if (!contextProduct && historyText) contextProduct = historyText;
   if (!wantsMedia(text)) return null;
   const msg = new Set(tokens(text));
   if (!items.length) return null;
@@ -101,7 +102,7 @@ function pickMedia(items, text, contextProduct = '') {
         const hit = tt.filter((t) => ctxTokens.includes(t)).length;
         score = Math.max(score, hit / tt.length);
       }
-      if (score >= 0.5 && (!best || score > best.score)) best = { item: it, score };
+      if (score >= 0.34 && (!best || score > best.score)) best = { item: it, score };
     }
     return best ? best.item : null;
   }
@@ -112,10 +113,14 @@ function pickMedia(items, text, contextProduct = '') {
   return null;
 }
 
-async function findMediaForMessage(userId, text, contextProduct = '') {
+async function findMediaForMessage(userId, text, contextProduct = '', historyText = '') {
+  // Context order state se na mile to chalti baat (history) se lo:
+  // AI jawab ke baad productContext save nahi hota tha, is liye
+  // "Demo bhej do" par poster ruk jata tha (2026-12-28 retest).
+  if (!contextProduct && historyText) contextProduct = historyText;
   if (!wantsMedia(text)) return null;
   const items = await ProductMedia.find({ userId }).lean();
-  const picked = pickMedia(items, text, contextProduct);
+  const picked = pickMedia(items, text, contextProduct, historyText);
   return picked ? withBuffer(picked) : null;
 }
 
