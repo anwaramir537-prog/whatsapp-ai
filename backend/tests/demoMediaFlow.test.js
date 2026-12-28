@@ -26,11 +26,11 @@ ok(r.state.step === 'business' && /9,999/.test(r.reply), 'college website: price
 r = transition(r.state, 'Demo bhej de please', opts);
 ok(r.action === 'media_request' && r.mediaProduct === 'College / School Website', 'demo maang media_request, college context');
 ok(r.state.step === 'business' && !r.state.businessName, 'demo maang field capture nahi kha gayi');
-ok(/business\/college ka naam/.test(r.reply), 'poster na mile to resume prompt saath');
+ok(/Apna naam ya apne business ka naam/.test(r.reply), 'poster na mile to resume prompt saath');
 
 r = transition(r.state, 'National Science College Bagh', opts);
 ok(r.state.step === 'confirm', 'business naam ke baad seedha confirm (sender number maujood)');
-ok(/Business\/College: National Science College Bagh/.test(r.reply), 'summary mein asal college naam');
+ok(/Naam\/Business: National Science College Bagh/.test(r.reply), 'summary mein asal college naam');
 ok(/WhatsApp: 03001234567/.test(r.reply) && !/03115276781/.test(r.reply), 'summary WhatsApp = sender, seller number nahi');
 ok((r.reply.match(/haan/g) || []).length === 1, 'confirm prompt sirf ek');
 
@@ -96,3 +96,35 @@ const suitMedia = [{ name: 'Kala Suit Photo', kind: 'image', keywords: ['kala su
 ok(pickMedia(suitMedia, 'picture bhejo', 'Kala Suit').name === 'Kala Suit Photo', 'seller B context media match');
 
 console.log(`\n${pass} PASS`);
+
+// --- Universal: non-web service sellers (salon/tailor/clinic) ---
+// Seller koi bhi FAQ dal sakta hai; demo/advance/website assumption nahi.
+const salon = [
+  { name: 'Bridal Makeup Service', price: 15000, stock: 99, category: 'salon' },
+  { name: 'Haircut Service', price: 800, stock: 99, category: 'salon' },
+];
+let u = transition(null, 'Mujhe bridal makeup service chahiye', { products: salon, faqText: 'Bridal makeup booking 3 din pehle karein.', senderPhone: SENDER, ownPhone: OWN });
+ok(u.state.service === true && /15,000/.test(u.reply), 'salon service pehchani, price seller ki list se');
+ok(!/quantity|parcel|delivery|address|demo|advance|website/i.test(u.reply), 'salon intro mein demo/advance/website assumption nahi');
+u = transition(u.state, 'picture bhejo', { products: salon, senderPhone: SENDER, ownPhone: OWN });
+ok(u.action === 'media_request' && u.mediaProduct === 'Bridal Makeup Service' && u.state.step === 'business', 'salon picture maang media, field nahi kha gayi');
+const salonMedia = [
+  { name: 'Bridal Makeup Look', kind: 'image', keywords: ['bridal', 'makeup'] },
+  { name: 'Haircut Style', kind: 'image', keywords: ['haircut'] },
+];
+ok(pickMedia(salonMedia, 'picture bhejo', 'Bridal Makeup Service').name === 'Bridal Makeup Look', 'salon poster seller ki apni media se, context match');
+ok(pickMedia(salonMedia, 'picture bhejo', 'Kala Suit') === null, 'doosre seller ka context salon media nahi uthata (isolation)');
+u = transition(u.state, 'Fatima Noor', { products: salon, senderPhone: SENDER, ownPhone: OWN });
+ok(u.state.step === 'confirm' && /Naam\/Business: Fatima Noor/.test(u.reply), 'salon customer naam summary mein');
+u = transition(u.state, 'haan', { products: salon, senderPhone: SENDER, ownPhone: OWN });
+ok(u.action === 'save_order' && u.order.total === 15000 && !/demo|delivery/i.test(u.reply), 'salon booking confirm, demo/delivery dawa nahi');
+
+const tailor = [{ name: 'Suit Stitching', price: 2500, stock: 99, category: 'tailor service' }];
+let t = transition(null, 'Mujhe suit stitching chahiye', { products: tailor, senderPhone: SENDER, ownPhone: OWN });
+ok(t.state.service === true && !/parcel|quantity/i.test(t.reply), 'tailor stitching service, parcel flow nahi');
+
+const clinic = [{ name: 'Dental Checkup Appointment', price: 2000, stock: 99, category: 'clinic' }];
+let c = transition(null, 'Mujhe dental checkup appointment chahiye', { products: clinic, senderPhone: SENDER, ownPhone: OWN });
+ok(c.state.service === true && /2,000/.test(c.reply), 'clinic appointment service pehchani');
+
+console.log(`\nTOTAL ${pass} PASS`);
