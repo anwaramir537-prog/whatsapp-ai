@@ -1,7 +1,12 @@
 const FAQ = require('../models/FAQ');
 
 // Simple in-memory cache per user to reduce DB trips
-const _faqCache = new Map(); // userId -> { items, loadedAt }
+const _faqCache = new Map(); // userId -> { items, loadedAt, version }
+// Har seller ka cache version: dataset badalte hi version bump, purani
+// cache entry version mismatch par kabhi serve nahi hoti (TTL ka
+// intezaar nahi). Doosre seller ka cache/version bilkul alag.
+const _faqVersion = new Map();
+function faqCacheVersion(userId) { return _faqVersion.get(String(userId)) || 0; }
 const DEFAULT_TTL_MS = 60_000; // 60s
 
 // Roman Urdu spelling variants customers actually type (kaya/kya, ha/hai,
@@ -168,14 +173,17 @@ async function getFAQsCached(userId, { ttlMs = DEFAULT_TTL_MS, limit = 1000 } = 
   const id = String(userId);
   const now = Date.now();
   const cached = _faqCache.get(id);
-  if (cached && now - cached.loadedAt < ttlMs) return cached.items;
+  if (cached && cached.version === faqCacheVersion(id) && now - cached.loadedAt < ttlMs) return cached.items;
   const items = await getFAQsFromDB(id, limit);
-  _faqCache.set(id, { items, loadedAt: now });
+  _faqCache.set(id, { items, loadedAt: now, version: faqCacheVersion(id) });
   return items;
 }
 
 function invalidateFAQCache(userId) {
-  _faqCache.delete(String(userId));
+  const id = String(userId);
+  _faqCache.delete(id);
+  _faqVersion.set(id, faqCacheVersion(id) + 1);
+  return faqCacheVersion(id);
 }
 
 async function bestFAQMatch(userId, query, { threshold = 0.42, limit = 1, useCache = true } = {}) {
@@ -316,4 +324,63 @@ function unknownTopicWords(items, text) {
   return unknown;
 }
 
-module.exports = { bestFAQMatch, unknownTopicWords, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
+
+// PDF dataset replace (Nasir 2026-12-28): seller 1 ya 100 PDF ek
+// batch mein de, woh sab MIL KAR ek active dataset hai. Agli batch
+// purane PDF dataset ko poora replace karti hai + cache saaf.
+// Manual (haath se likhi) FAQ entries mehfooz rehti hain; manual
+// sawal se takrane wali PDF entry skip hoti hai (manual jeet-ti hai).
+// Atomic staging: naya set pehle save+verify, phir purani PDF
+// entries delete; fail par snapshot rollback, purana data chal raha.
+async function replacePdfDataset(userId, list, { model = FAQ, datasetId = null, fileHash = null } = {}) {
+  const items = (Array.isArray(list) ? list : [])
+    .filter((x) => x && x.question && x.answer)
+    .map((x) => ({ question: String(x.question).trim(), answer: String(x.answer).trim() }))
+    .slice(0, 5000);
+  if (!items.length) throw new Error('replacePdfDataset: khali dataset se purana PDF data replace nahi hota');
+
+  const all = await model.find({ userId }).lean();
+  const oldPdf = all.filter((d) => d.source === 'pdf');
+  const manualQuestions = new Set(all.filter((d) => d.source !== 'pdf').map((d) => d.question));
+  const fresh = items.filter((x) => !manualQuestions.has(x.question));
+  const skippedManual = items.length - fresh.length;
+  if (!fresh.length) throw new Error('replacePdfDataset: saari entries manual FAQ se takra gayin, purana data mehfooz hai');
+  const newQuestions = new Set(fresh.map((x) => x.question));
+  const oldByQuestion = new Map(oldPdf.map((d) => [d.question, d]));
+
+  const rollback = async () => {
+    const added = fresh.filter((x) => !oldByQuestion.has(x.question)).map((x) => x.question);
+    if (added.length) await model.deleteMany({ userId, source: 'pdf', question: { $in: added } });
+    const restore = fresh.filter((x) => oldByQuestion.has(x.question)).map((x) => ({ updateOne: {
+      filter: { userId, question: x.question },
+      update: { $set: { answer: oldByQuestion.get(x.question).answer, source: 'pdf', datasetId: oldByQuestion.get(x.question).datasetId || null } },
+      upsert: true,
+    }}));
+    if (restore.length) await model.bulkWrite(restore, { ordered: false });
+    invalidateFAQCache(userId);
+  };
+
+  try {
+    await model.bulkWrite(fresh.map((x) => ({ updateOne: {
+      filter: { userId, question: x.question },
+      update: { $set: { answer: x.answer, source: 'pdf', datasetId, fileHash } },
+      upsert: true,
+    }})), { ordered: false });
+    const saved = await model.find({ userId, source: 'pdf', question: { $in: [...newQuestions] } }).lean();
+    if (saved.length < newQuestions.size) throw new Error('verify fail: naya PDF dataset poora save nahi hua');
+  } catch (e) {
+    try { await rollback(); } catch (rb) { e.message += ` (rollback bhi fail: ${rb?.message || rb})`; }
+    throw e;
+  }
+
+  const stale = oldPdf.filter((d) => !newQuestions.has(d.question)).map((d) => d.question);
+  let removedOld = 0;
+  if (stale.length) {
+    const del = await model.deleteMany({ userId, source: 'pdf', question: { $in: stale } });
+    removedOld = del?.deletedCount || 0;
+  }
+  const version = invalidateFAQCache(userId);
+  return { imported: fresh.length, removedOld, skippedManual, datasetId, cacheVersion: version, snapshot: oldPdf.map((d) => ({ question: d.question, answer: d.answer })) };
+}
+
+module.exports = { replacePdfDataset, faqCacheVersion, bestFAQMatch, unknownTopicWords, upsertFAQs, replaceFAQs, normalize, jaccard, matchScore, meaningfulWords, cleanAnswer, getFAQs, getFAQsCached, invalidateFAQCache, rankFAQItems, splitIntents, wordMatch };
