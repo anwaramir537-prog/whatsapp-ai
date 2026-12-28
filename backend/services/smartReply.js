@@ -5,6 +5,7 @@ const { buildAIPrompt, buildSmartPrompt } = require('../utils/prompt');
 const { fallbackReply } = require('../utils/fallbackReply');
 const { getSellerIdentity } = require('./sellerIdentity');
 const Product = require('../models/Product');
+const { humanFirst } = require('../utils/customerName');
 
 // Universal dynamic FAQ reply (2026-12-26 master prompt).
 // Wrap AI multi-tenant SaaS hai: jawab sirf usi seller ke uploaded
@@ -145,7 +146,14 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
   return { text: txt, provider: typeof ai === 'string' ? undefined : ai.provider };
 }
 
-async function smartReply({ userId, text, history = [], aiEnabled = true, threshold = 0.42, deps = {} }) {
+async function smartReply(args) {
+  // Human behaviour pehle (izzat se pukaro), phir FAQ ki detail.
+  const result = await smartReplyInner(args);
+  if (result?.text && args.customerAddress) result.text = humanFirst(result.text, args.customerAddress);
+  return result;
+}
+
+async function smartReplyInner({ userId, text, history = [], aiEnabled = true, threshold = 0.42, deps = {} }) {
   const identity = deps.identity || await getSellerIdentity(userId);
   let products = deps.products;
   if (!products) {
