@@ -11,6 +11,7 @@ const Settings = require('../models/Settings');
 const AgentEscalation = require('../models/AgentEscalation');
 const FAQ = require('../models/FAQ');
 const { transition, parseOrderIntent, needsEscalation } = require('./orderAgent');
+const { findMediaForMessage } = require('./productMedia');
 
 function isOrderIntent(text) {
   return parseOrderIntent(text).intent;
@@ -28,7 +29,7 @@ async function recordEscalation(userId, contactId, reason) {
   try { await AgentEscalation.create({ userId, contactId, reason: String(reason || '').slice(0, 500) }); } catch {}
 }
 
-async function handleOrderFlow({ userId, contactId, text }) {
+async function handleOrderFlow({ userId, contactId, text, senderPhone = '', ownPhone = '' }) {
   const chat = await Chat.findOne({ userId, contactId }).lean();
   const state = chat?.orderState || null;
   const active = state && state.step && state.step !== 'done';
@@ -61,8 +62,23 @@ async function handleOrderFlow({ userId, contactId, text }) {
     const faqs = await FAQ.find({ userId }).select('question answer').limit(500).lean();
     faqText = faqs.map((f) => `${f.question || ''} ${f.answer || ''}`).join(' ');
   } catch {}
-  const result = transition(state, text, { products, productContext: chat?.productContext || null, faqText });
+  const result = transition(state, text, { products, productContext: chat?.productContext || null, faqText, senderPhone, ownPhone });
   if (!result) return null;
+
+  // Demo/picture maang: poster mile to media + resume caption, na mile
+  // to saaf text + resume. Order state waisi ki waisi (field capture
+  // media maang se kabhi nahi bharta).
+  if (result.action === 'media_request') {
+    if (result.state) await setState(userId, contactId, { ...result.state, updatedAt: new Date() }, result.productContext);
+    try {
+      const media = await findMediaForMessage(userId, text, result.mediaProduct || '');
+      if (media) {
+        const caption = `${media.caption || media.name}${result.resume ? '\n' + result.resume : ''}`;
+        return { reply: caption, media };
+      }
+    } catch {}
+    return result.reply;
+  }
 
   if (result.action === 'save_order') {
     const { parkedOrderId, ...orderData } = result.order;
@@ -85,7 +101,7 @@ async function handleOrderFlow({ userId, contactId, text }) {
         status: { $in: ['new', 'confirmed'] }, createdAt: { $gte: since },
       }).lean();
       if (existing) {
-        await setState(userId, contactId, { step: 'done', lastOrderNumber: existing.orderNumber, updatedAt: new Date() }, null);
+        await setState(userId, contactId, { step: 'done', lastOrderNumber: existing.orderNumber, lastProduct: existing.product, updatedAt: new Date() }, null);
         return { reply: `Ji, aap ka order pehle hi confirm hai. Order number: ${existing.orderNumber}. Hamari team jald rabta karegi. Shukriya!`, order: existing, duplicate: true };
       }
       order = await Order.create({ userId, contactId, ...orderData });
