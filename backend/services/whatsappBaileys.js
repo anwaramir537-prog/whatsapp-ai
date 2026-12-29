@@ -27,7 +27,7 @@ const Product = require('../models/Product');
 const ProductMedia = require('../models/ProductMedia');
 const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
-const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, isValidCustomerName, recoverCustomerName } = require('../utils/customerName');
+const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, isValidCustomerName, recoverCustomerName, shouldAskNameFirst, todayPKT } = require('../utils/customerName');
 const { withTimeout } = require('../utils/withTimeout');
 const { matchProduct } = require('../utils/productMatch');
 
@@ -464,14 +464,16 @@ async function initBaileysInner(userId, io, opts = {}) {
       // then replay it once their name is captured on a later message.
       const nameAskedAtMs = chatDoc?.nameAskedAt ? new Date(chatDoc.nameAskedAt).getTime() : 0;
       const namePromptJustIssued = !customerAddressEarly && !pendingIntentToReplay &&
-        (!!chatDoc?.pendingCustomerIntent || /naam kya hai/i.test(String(hookSentText || '')) ||
-          (nameAskedAtMs > 0 && Date.now() - nameAskedAtMs < 15000));
+        (/naam kya hai/i.test(String(hookSentText || '')) ||
+          (nameAskedAtMs > 0 && Date.now() - nameAskedAtMs < 15000) ||
+          shouldAskNameFirst(chatDoc, todayPKT()));
       if (namePromptJustIssued) {
         const greetingOnly = /^(hi|hello|hey|salam|assalamualaikum|assalamu alaikum|aoa|ok|okay|theek|theek hai|ji|haan|han|thanks|shukriya)[.! ]*$/i.test(String(text || '').trim());
         if (!greetingOnly) {
           try { await Chat.updateOne({ userId: id, contactId: from }, { $set: { pendingCustomerIntent: String(text).slice(0, 500) } }, { upsert: true }); } catch {}
         }
         const askName = hookSentText || 'Assalamu Alaikum! Aap ka naam kya hai? Taake main aap ko naam se bula sakoon 😊';
+        try { await Chat.updateOne({ userId: id, contactId: from }, { $set: { nameAskedAt: new Date() } }, { upsert: true }); } catch {}
         try { await sendTypingAndReply(id, from, askName, presenceJid); }
         catch { try { await withTimeout(sock.sendMessage(from, { text: askName }), 15000, 'welcome text fallback'); } catch {} }
         emitUser(io, id, 'wa:reply', { userId: id, to: from, text: askName, source: 'welcome' });

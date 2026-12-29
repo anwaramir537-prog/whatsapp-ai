@@ -125,4 +125,12 @@ function recoverCustomerName(chatDoc) {
   return '';
 }
 
-module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT, recoverCustomerName };
+// Name-first gate: unknown name + not asked today => ask before answering,
+// even for an existing same-day chat where welcome hook already fired
+// (2026-12-29 05:40 retest: hook claimed earlier, name never asked).
+function shouldAskNameFirst(chatDoc, today) {
+  if (!chatDoc) return true;
+  if (recoverCustomerName(chatDoc)) return false;
+  return nameAskFor(chatDoc, today).includes('naam kya hai');
+}
+module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT, recoverCustomerName, shouldAskNameFirst };

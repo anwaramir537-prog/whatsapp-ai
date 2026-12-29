@@ -9,9 +9,10 @@ const MEDIA_WORDS = new Set([
   'picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images',
   'video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips',
   'tasveer', 'tasaveer', 'tasvir', 'tasver', 'poster', 'posters', 'sample',
+  'design', 'dezain', 'desgin', 'layout', 'namuna', 'namoonah',
 ]);
 const VIDEO_WORDS = new Set(['video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips']);
-const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir', 'tasver', 'poster', 'posters']);
+const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir', 'tasver', 'poster', 'posters', 'sample', 'design', 'dezain', 'desgin', 'layout', 'namuna', 'namoonah']);
 // Maang ke aam lafz product ki pehchan nahi hain. Seller ne kisi media
 // par keyword "demo" / "video" / "picture" lagaya ho to woh akela
 // full score le kar asal context wale poster ko hara deta tha
@@ -33,8 +34,11 @@ function tokens(text) {
 // media trigger nahi tha, is liye poster ki jagah order field bhar gaya).
 const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!?]?\s*$|ڈیمو)/i;
 const URDU_MEDIA = /(تصویر|فوٹو|ویڈیو|ڈیمو)/;
+const DESIGN_REQUEST = /\b(design|dezain|desgin|layout|sample|namuna|namoonah)\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhao|dikhayein|chahiye|chahye|send|karo)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\b(design|dezain|layout|sample|namuna)\b/i;
 function wantsMedia(text) {
-  return tokens(text).some((t) => MEDIA_WORDS.has(t)) || DEMO_REQUEST.test(String(text || '')) || URDU_MEDIA.test(String(text || ''));
+  const toks = tokens(text);
+  if (toks.some((t) => MEDIA_WORDS.has(t) && !['design','dezain','desgin','layout','sample','namuna','namoonah'].includes(t))) return true;
+  return DESIGN_REQUEST.test(String(text || '')) || DEMO_REQUEST.test(String(text || '')) || URDU_MEDIA.test(String(text || ''));
 }
 
 function requestedKind(text) {
