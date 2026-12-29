@@ -27,7 +27,8 @@ const Product = require('../models/Product');
 const ProductMedia = require('../models/ProductMedia');
 const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
-const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst } = require('../utils/customerName');
+const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, isValidCustomerName } = require('../utils/customerName');
+const { withTimeout } = require('../utils/withTimeout');
 
 let CURRENT_LOG_LEVEL = process.env.LOG_LEVEL || process.env.BAILEYS_LOG_LEVEL || 'info';
 
@@ -384,10 +385,7 @@ async function initBaileysInner(userId, io, opts = {}) {
             });
             await sendTypingAndReply(id, from, result.reply, presenceJid);
             console.log('🧾 Payment screenshot noted (seller confirm karega)');
-            try {
-              const audio = await synthesizeTTSAudio(result.reply);
-              await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
-            } catch {}
+            sendVoiceNoteLater(sock, from, result.reply);
             emitUser(io, id, 'wa:reply', { userId: id, to: from, text: result.reply, source: 'payment-proof' });
             try {
               await Message.create({ userId: id, contactId: from, role: 'assistant', text: result.reply, source: 'manual' });
@@ -409,7 +407,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       // jo bhi ek jawab jaye ga, hook usi ki shuruaat mein jud jaye ga.
       let hookSentText = null;
       try {
-        hookSentText = await maybeWelcomeHook(id, from, text);
+        hookSentText = await withTimeout(maybeWelcomeHook(id, from, text), 8000, 'welcome hook');
       } catch (e) {
         console.warn('Welcome hook failed:', e?.message || e);
       }
@@ -431,13 +429,15 @@ async function initBaileysInner(userId, io, opts = {}) {
       try {
         const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState').lean();
         const correction = extractAddressCorrection(text);
-        const askedName = (!!chatDoc?.nameAskedAt || ['name', 'business'].includes(chatDoc?.orderState?.step)) && !chatDoc?.customerName;
+        const storedName = isValidCustomerName(chatDoc?.customerName) ? chatDoc.customerName : '';
+        const askedName = (!!chatDoc?.nameAskedAt || ['name', 'business'].includes(chatDoc?.orderState?.step)) && !storedName;
         const name = extractCustomerName(text, { asked: askedName });
         const set = {};
         if (name) set.customerName = name;
+        else if (chatDoc?.customerName && !storedName) set.customerName = ''; // purana ghalat naam (Hi) saaf
         if (correction) set.addressPref = correction;
         if (Object.keys(set).length) await Chat.updateOne({ userId: id, contactId: from }, { $set: set }, { upsert: true });
-        customerAddressEarly = addressFor(name || chatDoc?.customerName || '', correction || chatDoc?.addressPref || '');
+        customerAddressEarly = addressFor(name || storedName || '', correction || chatDoc?.addressPref || '');
       } catch {}
       const withAddress = (t) => humanFirst(t, customerAddressEarly);
 
@@ -464,10 +464,10 @@ async function initBaileysInner(userId, io, opts = {}) {
             historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
           } catch {}
         }
-        const media = await findMediaForMessage(id, text, mediaContext, historyText);
+        const media = await withTimeout(findMediaForMessage(id, text, mediaContext, historyText), 10000, 'media lookup');
         if (media) {
-          try { await sock.presenceSubscribe(presenceJid); } catch {}
-          try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+          try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
+          try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
           const mediaCaption = withHook(withAddress(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`));
           // Media send latak jaye to customer khamoshi mein na rahe:
           // 20s timeout ke baad catch honest text bhejega.
@@ -494,9 +494,9 @@ async function initBaileysInner(userId, io, opts = {}) {
           // Media maang par khamoshi kabhi nahi: poster na mile to
           // saaf batao + konsi picture poochho, ek hi jawab.
           console.warn('Product media not matched for:', text.slice(0, 80), 'context:', mediaContext || '(history)');
-          const ask = withHook(mediaContext
-            ? 'Maazrat, is ki picture abhi mere paas available nahi hai. Koi aur sawal ho to likh dein, main jawab deta hun.'
-            : 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.');
+          const ask = withHook(withAddress(mediaContext
+            ? `Maazrat, is ki picture abhi mere paas available nahi hai.${mediaResume ? ' ' + mediaResume : ' Koi aur sawal ho to likh dein, main jawab deta hun.'}`
+            : 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.'));
           try { await sendTypingAndReply(id, from, ask, presenceJid); }
           catch { await sock.sendMessage(from, { text: ask }); }
           try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
@@ -523,10 +523,7 @@ async function initBaileysInner(userId, io, opts = {}) {
         if (care?.reply) {
           care.reply = withHook(care.reply);
           await sendTypingAndReply(id, from, care.reply, presenceJid);
-          try {
-            const audio = await synthesizeTTSAudio(care.reply);
-            await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
-          } catch {}
+          sendVoiceNoteLater(sock, from, care.reply);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: care.reply, source: 'care' });
           try {
             await Message.create({ userId: id, contactId: from, role: 'assistant', text: care.reply, source: 'care' });
@@ -553,8 +550,8 @@ async function initBaileysInner(userId, io, opts = {}) {
           const out = withHook(withAddress(typeof flow === 'string' ? flow : flow.reply));
           if (flow.media) {
             // Demo/picture poster + resume caption, ek hi message.
-            try { await sock.presenceSubscribe(presenceJid); } catch {}
-            try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+            try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
+            try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
             if (flow.media.kind === 'video') {
               await sock.sendMessage(from, { video: flow.media.data, mimetype: flow.media.mimetype, caption: out });
             } else {
@@ -570,10 +567,7 @@ async function initBaileysInner(userId, io, opts = {}) {
           }
           await sendTypingAndReply(id, from, out, presenceJid);
           console.log('🛒 Order flow reply sent');
-          try {
-            const audio = await synthesizeTTSAudio(out);
-            await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
-          } catch {}
+          sendVoiceNoteLater(sock, from, out);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: out, source: 'order' });
           try {
             await Message.create({ userId: id, contactId: from, role: 'assistant', text: out, source: 'order' });
@@ -618,8 +612,8 @@ async function initBaileysInner(userId, io, opts = {}) {
       // Smart-reply pipeline: FAQ -> AI
       console.log('🔹 Using user FAQ for smart reply');
       emitUser(io, id, 'wa:typing', { userId: id, to: from, typing: true });
-      try { await sock.presenceSubscribe(presenceJid); } catch {}
-      try { await sock.sendPresenceUpdate('composing', presenceJid); } catch {}
+      try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
+      try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
       // Conversation memory: load this customer's recent messages so the
       // bot remembers what was already said (name, product, follow-ups
       // like "aur iski price?") instead of treating every message as new.
@@ -664,15 +658,7 @@ async function initBaileysInner(userId, io, opts = {}) {
         alertSeller({ userId: id, contactId: from, reason: 'Bot ko is sawal ka jawab nahi mila.', customerText: text, sendRaw, ownNumber: sock.user?.id }).catch(() => {});
       }
       // Try to send TTS voice note (PTT)
-      try {
-        if (reply.text && reply.text.length > 0) {
-          const audio = await synthesizeTTSAudio(reply.text);
-          await sock.sendMessage(from, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' });
-          console.log('🔊 Voice note sent');
-        }
-      } catch (e) {
-        console.warn('TTS send failed:', e?.message || e);
-      }
+      sendVoiceNoteLater(sock, from, reply.text);
       emitUser(io, id, 'wa:reply', { userId: id, to: from, text: reply.text, source: reply.source, provider: reply.provider });
 
       // Persist outbound
@@ -708,16 +694,33 @@ async function initBaileysInner(userId, io, opts = {}) {
   return entry;
 }
 
+// Voice note best-effort hai, jawab ka raasta kabhi nahi rokegi:
+// pehle TTS handler ke andar await hota tha aur us ke fetch par
+// timeout nahi tha — TTS latka to contact queue ruk gayi aur
+// customer ki agli message (demo maang) par khamoshi ho gayi
+// (2026-12-29 retest, summary/booking ke baad demo silence).
+function sendVoiceNoteLater(sock, jid, text) {
+  if (!sock || !text) return;
+  (async () => {
+    try {
+      const audio = await withTimeout(synthesizeTTSAudio(text), 25000, 'tts');
+      await withTimeout(sock.sendMessage(jid, { audio, ptt: true, mimetype: 'audio/ogg; codecs=opus' }), 15000, 'voice send');
+    } catch (e) {
+      console.warn('Voice note skipped:', e?.message || e);
+    }
+  })();
+}
+
 async function sendTypingAndReply(userId, jid, text, presenceJid) {
   const id = String(userId);
   const sock = sessions.get(id)?.sock;
   if (!sock) throw new Error('No socket');
   const pj = presenceJid || jid;
-  try { await sock.presenceSubscribe(pj); } catch {}
-  try { await sock.sendPresenceUpdate('composing', pj); } catch {}
+  try { await withTimeout(sock.presenceSubscribe(pj), 3000, 'presence'); } catch {}
+  try { await withTimeout(sock.sendPresenceUpdate('composing', pj), 3000, 'presence'); } catch {}
   await new Promise((r) => setTimeout(r, 2500));
-  await sock.sendMessage(jid, { text });
-  try { await sock.sendPresenceUpdate('paused', pj); } catch {}
+  await withTimeout(sock.sendMessage(jid, { text }), 15000, 'text send');
+  try { await withTimeout(sock.sendPresenceUpdate('paused', pj), 3000, 'presence'); } catch {}
 }
 
 async function requestPairing(userId, phone, io) {
