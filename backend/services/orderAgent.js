@@ -11,7 +11,7 @@
 //   transition() returns action 'escalate' so the seller is alerted.
 // - Incomplete details are re-asked, never guessed.
 
-const { matchProduct } = require('../utils/productMatch');
+const { matchProduct, scoreProduct, canonicalTokens } = require('../utils/productMatch');
 const { isServiceProduct } = require('../utils/serviceType');
 const { rememberProduct, resolveContextProduct, resolveCandidates } = require('./productContext');
 
@@ -127,7 +127,7 @@ function extractQuantity(text) {
   return null;
 }
 
-const FILLER = /\b(yaar|yar|aapse|aap se|banvani|banwani|banani|banwana|mujhe|mujhy|mujay|muje|ha|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke)\b/gi;
+const FILLER = /\b(yaar|yar|aapse|aap se|banvani|banwani|banani|banwana|mujhe|mujhy|mujay|muje|ha|please|plz|order|book|booking|karna|karna hai|karein|karo|kar dein|kar do|mangwana|mangwa|bhej|bhejo|bajo|bhejdo|do|dein|dena|chahiye|chahye|chieay|chaiye|lena|hai|ye|yeh|wala|wali|piece|pieces|adad|ka|ki|ke|liye|liyeh|waste|mere|meri|mera|apni|apna|apne)\b/gi;
 
 function productHint(text) {
   const hint = String(text || '')
@@ -315,6 +315,17 @@ function unmatchedProduct(next, hint, products) {
   if (next.productAttempts >= 2) {
     next.step = 'escalated';
     return { state: next, reply: 'Maazrat, ye product hamari list mein samajh nahi aya. Main hamari team ko bata deta hun, woh khud aap se rabta karke confirm kar legi. Shukriya!', action: 'escalate', escalateReason: `Customer ka product "${hint}" Products list se match nahi hua (2 koshishein). Bot ne garbage order nahi banaya, aap khud rabta karein.` };
+  }
+  // Barabar score wale candidates hon (masalan "shop liye website"
+  // Online Shop aur Mobile Shop dono se milta hai) to aam list ki
+  // jagah sirf wohi naam poochho — customer aik lafz mein chun lega.
+  const q = [...new Set(canonicalTokens(hint))];
+  const scored = (products || []).filter((x) => x && x.name)
+    .map((x) => ({ name: x.name, score: scoreProduct(q, x) }))
+    .filter((x) => x.score >= 2).sort((a, b) => b.score - a.score);
+  const tied = scored.filter((x) => scored[0] && x.score === scored[0].score);
+  if (tied.length > 1) {
+    return { state: next, reply: `Ji, "${hint}" se ye samajh aya: ${tied.map((x) => x.name).join(' ya ')}. In mein se konsa chahiye? Naam likh dein.`, action: null };
   }
   return { state: next, reply: `Maazrat, "${hint}" hamari list mein nahi mila.${productListText(products)} Product ka sahi naam likh dein.`, action: null };
 }

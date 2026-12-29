@@ -7,6 +7,18 @@ const FEMALE = new Set(('nadia ayesha fatima maryam zainab amna hira sana iqra m
 // Dono taraf chalne wale / ghair-wazeh naam: neutral hi rakho.
 const AMBIGUOUS = new Set(('noor iman arman aman gul chand shams qamar aftab').split(' '));
 
+// Salam/greeting kabhi naam nahi: customer ne "Hi" likha, naam
+// poochha ja chuka tha, to "Hi" customerName save ho gaya aur bot
+// har jawab "Ji Hi" se shuru karne laga; asal naam "Wahab" phir
+// capture hi nahi hua kyun ke naam mojood samjha gaya
+// (2026-12-29 retest). Ye alfaaz naam ke tor par hamesha reject.
+const NON_NAMES = new Set(('hi hello hey salam assalamualaikum assalamu alaikum walaikum assalam aoa ok okay ji haan han nahi nahin theek thik shukriya thanks thank please plz yes no g acha achha bilkul sahi wahabhai').split(' '));
+function isValidCustomerName(raw) {
+  const clean = cleanName(raw);
+  if (!clean) return false;
+  return !clean.toLowerCase().split(' ').every((w) => NON_NAMES.has(w));
+}
+
 function cleanName(raw) {
   const words = String(raw || '').replace(/[^\p{L}\s'-]/gu, ' ').split(/\s+/).filter(Boolean)
     .filter((w) => !/^(bhai|sister|behen|ji|sir|madam|mr|mrs|miss|hai|hoon|hun|hu)$/i.test(w));
@@ -26,7 +38,10 @@ function extractCustomerName(text, { asked = false } = {}) {
     if (name && !/^(Theek|Thik|Fine|Ok|Okay|Busy|Hazir)$/i.test(name)) return name;
     return '';
   }
-  if (asked && /^[\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*)?$/u.test(t)) return cleanName(t);
+  if (asked && /^[\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*)?$/u.test(t)) {
+    const name = cleanName(t);
+    return isValidCustomerName(name) ? name : '';
+  }
   return '';
 }
 
@@ -40,6 +55,7 @@ function extractAddressCorrection(text) {
 }
 
 function addressFor(name, pref = '') {
+  if (!isValidCustomerName(name)) return '';
   const clean = cleanName(name);
   if (!clean) return '';
   const first = clean.split(' ')[0];
@@ -76,7 +92,7 @@ function todayPKT(date = new Date()) {
 // to izzat se pukaro, dobara kabhi na poochho.
 function nameAskFor(claimed, today) {
   if (!claimed) return '';
-  if (!claimed.customerName) {
+  if (!isValidCustomerName(claimed.customerName)) {
     const askedDay = claimed.nameAskedAt ? todayPKT(new Date(claimed.nameAskedAt)) : '';
     return askedDay !== today
       ? '\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊'
@@ -86,4 +102,4 @@ function nameAskFor(claimed, today) {
   return addr ? `\nKhush amdeed ${addr}!` : '';
 }
 
-module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, nameAskFor, todayPKT };
+module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT };
