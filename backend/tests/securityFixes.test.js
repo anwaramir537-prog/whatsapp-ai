@@ -30,9 +30,12 @@ test('csv: escaped double-quotes inside quoted field', () => {
   ]);
 });
 
-test('csv: missing header / empty input returns []', () => {
+test('csv: empty input returns []; two-column no-header dataset is accepted', () => {
   assert.deepEqual(parseFAQCSV(''), []);
-  assert.deepEqual(parseFAQCSV('foo,bar\n1,2\n'), []);
+  assert.deepEqual(parseFAQCSV('foo,bar\n1,2\n'), [
+    { question: 'foo', answer: 'bar' },
+    { question: '1', answer: '2' },
+  ]);
 });
 
 // --- Scheduled messaging gate: expired plan must not send ---

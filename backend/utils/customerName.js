@@ -34,8 +34,9 @@ function extractCustomerName(text, { asked = false } = {}) {
     || t.match(/(?:mera naam|my name is)\s+([\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*)?)/iu);
   if (m) {
     const name = cleanName(m[1]);
-    // "main theek hoon" naam nahi hai.
-    if (name && !/^(Theek|Thik|Fine|Ok|Okay|Busy|Hazir)$/i.test(name)) return name;
+    // Explicit introductions still pass the same greeting/acknowledgement
+    // blacklist as a one-word answer; "mera naam Hi hai" is not a name.
+    if (name && isValidCustomerName(name) && !/^(Theek|Thik|Fine|Ok|Okay|Busy|Hazir)$/i.test(name)) return name;
     return '';
   }
   if (asked && /^[\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*)?$/u.test(t)) {
@@ -48,9 +49,15 @@ function extractCustomerName(text, { asked = false } = {}) {
 // Customer apni pasand bata de to wohi final: 'bhai' | 'sister' | 'neutral'
 function extractAddressCorrection(text) {
   const t = String(text || '').toLowerCase();
-  if (/\b(bhai|brother)\s+(mat|nahi|na)\b|main\s+(larki|ladki|aurat|female)\b|mujhe\s+(sister|behen)\s+(kaho|kehna|bulao)/.test(t)) return 'sister';
-  if (/\b(sister|behen)\s+(mat|nahi|na)\b|main\s+(larka|ladka|mard|male)\b|mujhe\s+(bhai|brother)\s+(kaho|kehna|bulao)/.test(t)) return 'bhai';
-  if (/\b(naam se|sirf naam|bhai sister mat|koi bhai sister nahi)\b/.test(t)) return 'neutral';
+  const asksNoBhai = /\b(don't|dont|do not|mat)\s+(call|kaho|kehna|bulao)?\s*(me\s+)?(bhai|brother)\b|\b(bhai|brother)\s+(mat|nahi|na)\b/;
+  const asksNoSister = /\b(don't|dont|do not|mat)\s+(call|kaho|kehna|bulao)?\s*(me\s+)?(sister|behen)\b|\b(sister|behen)\s+(mat|nahi|na)\b/;
+  const saysFemale = /\b(main|i am|i'm)\s+(larki|ladki|aurat|female|(?:a\s+)?woman|girl)\b/.test(t);
+  const saysMale = /\b(main|i am|i'm)\s+(larka|ladka|mard|male|(?:a\s+)?man|boy)\b/.test(t);
+  if ((asksNoBhai.test(t) && saysMale) || (asksNoSister.test(t) && saysFemale) || (saysFemale && saysMale)) return 'neutral';
+  if (saysFemale || /\b(mujhe|please)\s+(sister|behen)\s+(kaho|kehna|bulao|call)\b/.test(t)) return 'sister';
+  if (saysMale || /\b(mujhe|please)\s+(bhai|brother)\s+(kaho|kehna|bulao|call)\b/.test(t)) return 'bhai';
+  if (asksNoBhai.test(t) || asksNoSister.test(t)) return 'neutral';
+  if (/\b(naam se|sirf naam|bhai sister mat|koi bhai sister nahi|just my name|only my name)\b/.test(t)) return 'neutral';
   return '';
 }
 
@@ -93,7 +100,9 @@ function todayPKT(date = new Date()) {
 function nameAskFor(claimed, today) {
   if (!claimed) return '';
   if (!isValidCustomerName(claimed.customerName)) {
-    const askedDay = claimed.nameAskedAt ? todayPKT(new Date(claimed.nameAskedAt)) : '';
+    // Invalid legacy values (e.g. stored "Hi") must self-heal even if
+    // nameAskedAt was written on the same day by an older code path.
+    const askedDay = claimed.customerName ? '' : (claimed.nameAskedAt ? todayPKT(new Date(claimed.nameAskedAt)) : '');
     return askedDay !== today
       ? '\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊'
       : '';
@@ -102,4 +111,18 @@ function nameAskFor(claimed, today) {
   return addr ? `\nKhush amdeed ${addr}!` : '';
 }
 
-module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT };
+// Purani chat recovery: customerName ghalat save ho gaya ho ("Hi")
+ // lekin order flow mein asal naam mojood ho (orderState.name /
+ // businessName = "Wahab") to wahi naam wapas lo — warna bot naam
+ // bhoola rehta hai aur "Wahab bhai" kabhi nahi ata.
+function recoverCustomerName(chatDoc) {
+  if (!chatDoc) return '';
+  if (isValidCustomerName(chatDoc.customerName)) return cleanName(chatDoc.customerName);
+  const os = chatDoc.orderState || {};
+  for (const cand of [os.name, os.businessName]) {
+    if (cand && isValidCustomerName(cand) && cleanName(cand).split(' ').length <= 2) return cleanName(cand);
+  }
+  return '';
+}
+
+module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT, recoverCustomerName };

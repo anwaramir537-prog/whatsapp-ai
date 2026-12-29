@@ -27,6 +27,8 @@ ok(addressFor('Nadia') === 'Nadia sister', 'Nadia -> sister');
 ok(addressFor('Noor') === 'Noor', 'ambiguous Noor neutral');
 ok(addressFor('Xyzabc') === 'Xyzabc', 'unknown naam neutral, guess nahi');
 ok(addressFor('Wahab', extractAddressCorrection('bhai mat kaho, main larki hoon')) === 'Wahab sister', 'correction bhaari');
+ok(addressFor('Wahab', extractAddressCorrection("I'm a woman, don't call me bhai")) === 'Wahab sister', 'English female correction overrides inferred address');
+ok(addressFor('Nadia', extractAddressCorrection("I am a man, don't call me sister")) === 'Nadia bhai', 'English male correction overrides inferred address');
 ok(extractCustomerName('Wahab', { asked: true }) === 'Wahab', 'poochhne par akela naam save');
 ok(extractCustomerName('mera naam Nadia hai') === 'Nadia', 'mera naam Nadia save');
 ok(extractCustomerName('College website ka demo bhej do', { asked: true }) === '', 'demo maang naam nahi banti');

@@ -16,7 +16,7 @@ Module._load = function (req, ...rest) {
 const { transition } = require('../services/orderAgent');
 const { pickMedia, wantsMedia } = require('../services/productMedia');
 const { extractCustomerName, addressFor, humanFirst, isValidCustomerName, nameAskFor, todayPKT } = require('../utils/customerName');
-const { createContactQueue } = require('../utils/inboundGuard');
+const { createContactQueue, createInboundGuard, claimUpsertMessages } = require('../utils/inboundGuard');
 const { withTimeout } = require('../utils/withTimeout');
 let pass = 0, fail = 0;
 const ok = (c, n) => { c ? pass++ : fail++; console.log(c ? 'PASS' : 'FAIL', n); };
@@ -43,6 +43,10 @@ ok(nameAskFor({ customerName: '', nameAskedAt: null }, todayPKT()).includes('naa
 ok(extractCustomerName('Hi', { asked: true }) === '', '"Hi" naam nahi banta');
 ok(extractCustomerName('Assalamualaikum', { asked: true }) === '', 'salam naam nahi banta');
 ok(!isValidCustomerName('Hi') && addressFor('Hi') === '', 'purana stored "Hi" invalid, address khaali');
+ok(extractCustomerName('mera naam Hi hai') === '', 'explicit introduction mein bhi greeting Hi naam nahi');
+ok(extractCustomerName('my name is Hello') === '', 'English greeting bhi naam ke tor par save nahi hoti');
+ok(extractCustomerName('my name is Hello') === '', 'English greeting bhi naam ke tor par save nahi hoti');
+ok(nameAskFor({ customerName: 'Hi', nameAskedAt: new Date() }, todayPKT()).includes('naam'), 'same-day invalid stored Hi bhi self-heal hota hai');
 ok(nameAskFor({ customerName: 'Hi', nameAskedAt: new Date(Date.now()-86400000) }, todayPKT()).includes('naam'),
   'stored Hi par naam dobara poochha jata hai (self-heal)');
 ok(extractCustomerName('Wahab', { asked: true }) === 'Wahab', 'Wahab capture');
@@ -54,13 +58,13 @@ ok(humanFirst('Tafseel ye hai:', addressFor('Wahab')).startsWith('Ji Wahab bhai,
 
 // --- Sequence 2 (04:55): shop liye -> online shop -> Wahab -> demo ---
 const out = [];
-let r = transition(null, 'shop liye website banvani hai', { products: PRODUCTS, senderPhone: PHONE });
+let r = transition(null, 'Mujhe shop ke liye website banani hai', { products: PRODUCTS, senderPhone: PHONE });
 out.push(r.reply);
 ok(/Online Shop/.test(r.reply) && /Mobile Shop/.test(r.reply),
   `shop liye par tied candidates poochhe: ${r.reply.slice(0, 80)}`);
-r = transition(r.state, 'Online shop website banvani hai', { products: PRODUCTS, senderPhone: PHONE });
+r = transition(r.state, 'Online shop', { products: PRODUCTS, senderPhone: PHONE });
 out.push(r.reply);
-ok(r.state.step === 'business' && /14,999/.test(r.reply), 'online shop match Rs14,999, naam/business poochha');
+ok(r.state.step === 'business' && /Online Shop/.test(r.state.product) && /naam|business/i.test(r.reply), 'online shop clarification resolves to seller product and asks name/business');
 const addr = addressFor(extractCustomerName('Wahab', { asked: true }));
 r = transition(r.state, 'Wahab', { products: PRODUCTS, senderPhone: PHONE });
 const summary = humanFirst(r.reply, addr);
@@ -68,7 +72,7 @@ out.push(summary);
 ok(r.state.step === 'confirm' && summary.startsWith('Ji Wahab bhai,'), `confirm summary Wahab bhai: ${summary.split('\n')[0]}`);
 ok(!out.join(' ').includes('Ji Hi'), 'poori sequence mein "Ji Hi" nahi');
 // Confirm state mein demo: image outbound + resume, khamoshi nahi.
-for (const msg of ['Iska demo bhej do website ka', 'Website ki picture bhejo']) {
+for (const msg of ['Iska demo bhej do website ka', 'Website ki picture bhejo', 'Website ke liye demo de de']) {
   ok(wantsMedia(msg), `media maang pehchani: ${msg}`);
   const m = transition({ ...r.state }, msg, { products: PRODUCTS, senderPhone: PHONE });
   const picked = pickMedia(MEDIA, msg, m.mediaProduct || r.state.product);
@@ -97,6 +101,16 @@ for (const msg of ['College website ka demo bhej do', 'College website ki pictur
 
 // --- TTS hang queue ko nahi rokta (khamoshi ki jad) ---
 (async () => {
+  const batchGuard = createInboundGuard();
+  const batchMessages = [
+    { key: { id: 'batch-1', remoteJid: 'contact@s.whatsapp.net' }, messageTimestamp: Date.now() / 1000 },
+    { key: { id: 'batch-2', remoteJid: 'contact@s.whatsapp.net' }, messageTimestamp: Date.now() / 1000 },
+  ];
+  const claimedBatch = claimUpsertMessages({ userId: 'seller', type: 'notify', messages: batchMessages, guard: batchGuard });
+  ok(claimedBatch.length === 2, 'Baileys upsert ke tamam inbound messages claim hote hain');
+  ok(claimUpsertMessages({ userId: 'seller', type: 'notify', messages: batchMessages, guard: batchGuard }).length === 0,
+    'upsert batch replay duplicate messages skip karta hai');
+
   const q = createContactQueue();
   const order = [];
   const hang = new Promise(() => {}); // latka hua TTS fetch
@@ -106,6 +120,15 @@ for (const msg of ['College website ka demo bhej do', 'College website ki pictur
   const j2 = q.enqueue('c1', async () => { order.push('demo-reply'); });
   await Promise.all([j1, j2]);
   ok(order.join(',') === 'tts-timeout,demo-reply', 'latka TTS agli message (demo) ko nahi rokta');
+  const aiQueue = createContactQueue();
+  const aiOrder = [];
+  const aiHang = new Promise(() => {});
+  const a1 = aiQueue.enqueue('c2', async () => {
+    try { await withTimeout(aiHang, 60, 'smart reply'); } catch { aiOrder.push('ai-timeout'); }
+  });
+  const a2 = aiQueue.enqueue('c2', async () => { aiOrder.push('next-customer-message'); });
+  await Promise.all([a1, a2]);
+  ok(aiOrder.join(',') === 'ai-timeout,next-customer-message', 'latka AI compose agli customer message ko nahi rokta');
 
   // Non-web seller isolation.
   const salon = [

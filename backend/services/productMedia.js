@@ -15,7 +15,7 @@ const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', '
 // Maang ke aam lafz product ki pehchan nahi hain. Seller ne kisi media
 // par keyword "demo" / "video" / "picture" lagaya ho to woh akela
 // full score le kar asal context wale poster ko hara deta tha
-// (2026-12-29: college demo maang par Wrap AI ad video chali gayi).
+// A seller's generic demo keyword must never outrank the current product context.
 // Ye lafz naam/keyword scoring se bahar rahenge; pehchan sirf
 // product ke khaas lafz (college, hotel, suit...) se hogi.
 const INTENT_WORDS = new Set([
@@ -31,15 +31,16 @@ function tokens(text) {
 
 // "Demo bhej de please" bhi media maang hai (2026-12-28: demo lafz
 // media trigger nahi tha, is liye poster ki jagah order field bhar gaya).
-const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|please|plz)\b|\b(bhej|bhejo|dikha|dikhao)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!]?\s*$)/i;
+const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!?]?\s*$|ڈیمو)/i;
+const URDU_MEDIA = /(تصویر|فوٹو|ویڈیو|ڈیمو)/;
 function wantsMedia(text) {
-  return tokens(text).some((t) => MEDIA_WORDS.has(t)) || DEMO_REQUEST.test(String(text || ''));
+  return tokens(text).some((t) => MEDIA_WORDS.has(t)) || DEMO_REQUEST.test(String(text || '')) || URDU_MEDIA.test(String(text || ''));
 }
 
 function requestedKind(text) {
   const toks = tokens(text);
-  if (toks.some((t) => VIDEO_WORDS.has(t))) return 'video';
-  if (toks.some((t) => IMAGE_WORDS.has(t))) return 'image';
+  if (toks.some((t) => VIDEO_WORDS.has(t)) || /ویڈیو/.test(String(text || ''))) return 'video';
+  if (toks.some((t) => IMAGE_WORDS.has(t)) || /(تصویر|فوٹو)/.test(String(text || ''))) return 'image';
   // Sirf "demo bhej do" = poster/picture maang hai, video nahi.
   // Video tabhi jayegi jab customer saaf video/clip kahe.
   if (DEMO_REQUEST.test(String(text || ''))) return 'image';
@@ -202,7 +203,7 @@ async function findMediaForMessage(userId, text, contextProduct = '', historyTex
   let full;
   try {
     full = picked._id
-      ? await withTimeout(ProductMedia.findById(picked._id).lean(), 8000, 'media data')
+      ? await withTimeout(ProductMedia.findOne({ _id: picked._id, userId }).lean(), 8000, 'media data')
       : picked;
   } catch (e) {
     console.warn('Product media data failed:', e?.message || e);

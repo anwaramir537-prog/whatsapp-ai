@@ -1,5 +1,17 @@
 const fetch = global.fetch || require('node-fetch');
 
+async function fetchJsonWithTimeout(url, options, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const body = await response.json().catch(() => ({}));
+    return { response, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, system }) {
   if (!prompt) throw new Error('prompt required');
   const order = buildProviderOrder(provider);
@@ -63,10 +75,9 @@ async function gemini(prompt, system) {
       thinkingConfig: { thinkingBudget: 0 },
     },
   };
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+  const { response: r, body: j } = await fetchJsonWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
-  const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.message || r.statusText || 'gemini request failed');
   const text = (j?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('');
   if (!text.trim()) throw new Error('gemini empty');
@@ -86,10 +97,9 @@ async function deepseek(prompt, system) {
     temperature: Number(process.env.AI_TEMPERATURE || 0.7),
     max_tokens: 1024,
   };
-  const r = await fetch('https://api.deepseek.com/v1/chat/completions', {
+  const { response: r, body: j } = await fetchJsonWithTimeout('https://api.deepseek.com/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` }, body: JSON.stringify(body)
   });
-  const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.message || r.statusText || 'deepseek request failed');
   const text = j?.choices?.[0]?.message?.content || '';
   if (!text.trim()) throw new Error('deepseek empty');
@@ -109,10 +119,9 @@ async function groq(prompt, system) {
     temperature: Number(process.env.AI_TEMPERATURE || 0.7),
     max_tokens: 1024,
   };
-  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const { response: r, body: j } = await fetchJsonWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` }, body: JSON.stringify(body)
   });
-  const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.message || r.statusText || 'groq request failed');
   const text = j?.choices?.[0]?.message?.content || '';
   if (!text.trim()) throw new Error('groq empty');
@@ -169,4 +178,4 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   }
 }
 
-module.exports = { askAI, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL };
+module.exports = { askAI, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL, fetchJsonWithTimeout };

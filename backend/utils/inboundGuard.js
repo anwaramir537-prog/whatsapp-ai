@@ -14,7 +14,11 @@
 //
 // Pure + dependency-free so it is unit-testable without Baileys/Mongo.
 
-const DEFAULT_MAX_AGE_MS = 10 * 60 * 1000; // live customer messages only
+// 2 ghante: deploy/downtime ke doran queue hui live message (notify)
+ // purani ho kar khamoshi mein drop na ho (2026-12-29: demo maang
+ // 16 minute purani ho kar stale drop ho gayi). Replay append-reject
+ // + message-id dedupe + DB claimKey pehle hi rokta hai.
+const DEFAULT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_TTL_MS = 30 * 60 * 1000; // remember seen ids this long
 const DEFAULT_MAX_SEEN = 5000;
 
@@ -59,6 +63,21 @@ function createInboundGuard(opts = {}) {
   return { shouldProcess, _seen: seen };
 }
 
+// Claim every message in a Baileys upsert event, not just messages[0].
+// Keeping this as a pure helper lets regression tests exercise the exact
+// batch filtering used by the production listener.
+function claimUpsertMessages({ userId, type, messages, guard }) {
+  if (!guard || typeof guard.shouldProcess !== 'function') return [];
+  return (Array.isArray(messages) ? messages : []).filter((message) =>
+    guard.shouldProcess({
+      userId,
+      type,
+      key: message?.key,
+      messageTimestamp: message?.messageTimestamp,
+    })
+  );
+}
+
 // Per-contact serial queue: replies to one customer are produced and
 // sent in order, never concurrently interleaved when the customer (or a
 // duplicate delivery) fires several messages at once.
@@ -78,4 +97,4 @@ function createContactQueue() {
   return { enqueue, _chains: chains };
 }
 
-module.exports = { createInboundGuard, createContactQueue };
+module.exports = { createInboundGuard, createContactQueue, claimUpsertMessages };

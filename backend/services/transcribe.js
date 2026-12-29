@@ -20,12 +20,20 @@ async function transcribeAudio(buffer, mimetype) {
   // Lock to Urdu: without this, Whisper often mis-detects Pakistani Urdu
   // speech as Hindi and returns Devanagari, which then makes the AI reply
   // in Hindi. English words inside Urdu speech still transcribe fine.
-  const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
-    body: form,
-  });
-  const j = await r.json().catch(() => ({}));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  let r, j;
+  try {
+    r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+      signal: controller.signal,
+    });
+    j = await r.json().catch(() => ({}));
+  } finally {
+    clearTimeout(timer);
+  }
   if (!r.ok) throw new Error(j?.error?.message || `transcription failed (${r.status})`);
   const text = String(j?.text || '').trim();
   if (!text) throw new Error('empty transcription');
@@ -41,9 +49,14 @@ async function toRomanUrdu(text) {
   const key = process.env.GROQ_API_KEY;
   if (!key) return text;
   try {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let r, j;
+    try {
+      r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         model: process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b',
         messages: [
@@ -52,8 +65,11 @@ async function toRomanUrdu(text) {
         ],
         temperature: 0,
       }),
-    });
-    const j = await r.json().catch(() => ({}));
+      });
+      j = await r.json().catch(() => ({}));
+    } finally {
+      clearTimeout(timer);
+    }
     const out = String(j?.choices?.[0]?.message?.content || '').trim();
     return out || text;
   } catch { return text; }

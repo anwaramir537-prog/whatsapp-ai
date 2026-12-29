@@ -79,8 +79,8 @@ function isSaneAddress(text) {
 // Demo/picture maang har stage par media hai, field ka jawab nahi
 // (2026-12-28 retest: "Demo bhej de please" business naam ban gaya tha,
 // booking ke baad "Demo ki picture bhejo" par picture nahi gayi).
-const MEDIA_WORDS_RE = /\b(picture|pictures|photo|photos|foto|fotos|pic|pics|image|images|video|videos|vedio|vedios|poster|sample|tasveer|tasaveer|tasvir|tasver)\b/i;
-const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|please|plz)\b|\b(bhej|bhejo|dikha|dikhao)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!]?\s*$)/i;
+const MEDIA_WORDS_RE = /(\b(picture|pictures|photo|photos|foto|fotos|pic|pics|image|images|video|videos|vedio|vedios|poster|sample|tasveer|tasaveer|tasvir|tasver)\b|تصویر|فوٹو|ویڈیو)/i;
+const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!?]?\s*$|ڈیمو)/i;
 function isMediaRequest(text) {
   const t = String(text || '');
   return MEDIA_WORDS_RE.test(t) || DEMO_REQUEST.test(t);
@@ -415,7 +415,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       const resume = resumePrompt(state);
       return {
         state: state || null,
-        reply: `Maazrat, is ki picture abhi mere paas available nahi hai.${resume ? ' ' + resume : ''}`,
+        reply: `Maazrat, is ki matching picture abhi available nahi hai. Aap kis product ya service ki picture chahte hain?${resume ? ' ' + resume : ''}`,
         action: 'media_request',
         mediaProduct,
         resume,
@@ -423,7 +423,7 @@ function transition(state, text, { products = [], productContext = null, faqText
     }
     // Context na ho tab bhi khamoshi nahi: media maang ka jawab lazmi,
     // konsi picture chahiye ye poochho (2026-12-28: demo maang par koi jawab nahi aya).
-    return { state: state || null, reply: 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.', action: 'media_request', mediaProduct: '', resume: '' };
+    return { state: state || null, reply: 'Ji bilkul, konsi cheez ki picture chahiye? Naam ya product bata dein.', action: 'media_request', mediaProduct: '', resume: '' };
   }
 
   // Forwarded/pasted bot summary kabhi naya order nahi banti, aur
@@ -605,7 +605,7 @@ function transition(state, text, { products = [], productContext = null, faqText
     next.step = nextMissing(next);
     if (next.step === 'confirm' && !isSaneName(next.name, next.product)) {
       next.step = 'name'; next.name = '';
-      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
+      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein.', action: null };
     }
     if (next.step === 'confirm' && !isSaneAddress(next.address)) {
       next.step = 'address'; next.address = '';
@@ -629,7 +629,7 @@ function transition(state, text, { products = [], productContext = null, faqText
     if (!isSaneBusinessName(bn)) {
       next.businessAttempts = (Number(next.businessAttempts) || 0) + 1;
       if (next.businessAttempts >= 2) return parkIncomplete(next, `Customer ka naam/business 2 koshishon mein nahi mila. Service order pending_contact park hai: ${next.product}. Aap khud rabta karein.`);
-      return { state: next, reply: 'Meharbani karke apna naam ya business ka naam likh dein, masalan: Ali Raza.', action: null };
+      return { state: next, reply: 'Meharbani karke apna naam ya business ka naam likh dein.', action: null };
     }
     next.businessName = bn.slice(0, 80); next.businessAttempts = 0;
     if (!next.name) next.name = bn.slice(0, 80);
@@ -641,7 +641,7 @@ function transition(state, text, { products = [], productContext = null, faqText
     if (!isSaneName(clean, next.product)) {
       next.nameAttempts = (Number(next.nameAttempts) || 0) + 1;
       if (next.nameAttempts >= 2) return parkIncomplete(next, `Customer ka naam 2 koshishon mein sahi nahi mila (aakhri jawab: "${clean.slice(0, 80)}"). Order pending_contact park hai: ${next.product} x ${next.quantity || 1}. Aap khud rabta karke naam confirm karein.`);
-      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
+      return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein.', action: null };
     }
     next.name = clean; next.nameAttempts = 0;
   } else if (next.step === 'address') {
@@ -687,7 +687,7 @@ function transition(state, text, { products = [], productContext = null, faqText
       // Aakhri hifazat: purani/garbage state se bhi order confirm na ho.
       const matched = matchProduct(next.product, products);
       if (!matched || matched.name !== next.product) return unmatchedProduct(next, next.product, products);
-      if (!next.service && !isSaneName(next.name, next.product)) { next.step = 'name'; next.name = ''; return { state: next, reply: 'Maazrat, naam dobara confirm kar dein. Sirf apna naam likh dein, masalan: Ali Raza.', action: null }; }
+      if (!next.service && !isSaneName(next.name, next.product)) { next.step = 'name'; next.name = ''; return { state: next, reply: 'Maazrat, naam dobara confirm kar dein. Sirf apna naam likh dein.', action: null }; }
       if (next.service && !next.businessName) { next.step = 'business'; return { state: next, reply: askFor('business', next), action: null }; }
       if (!next.service && !isSaneAddress(next.address)) { next.step = 'address'; next.address = ''; return { state: next, reply: 'Maazrat, address dobara confirm kar dein (ghar number, gali/mohalla, sheher).', action: null }; }
       if (!normalizePhone(next.phone)) { next.step = 'phone'; next.phone = ''; return { state: next, reply: 'Maazrat, mobile number dobara likh dein, masalan: 03001234567.', action: null }; }
@@ -732,7 +732,7 @@ function transition(state, text, { products = [], productContext = null, faqText
   // state kabhi confirm screen tak na pahunche.
   if (next.step === 'confirm' && !next.service && !isSaneName(next.name, next.product)) {
     next.step = 'name'; next.name = '';
-    return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein, masalan: Ali Raza.', action: null };
+    return { state: next, reply: 'Maazrat, naam samajh nahi aya. Meharbani karke sirf apna naam likh dein.', action: null };
   }
   if (next.step === 'confirm' && !next.service && !isSaneAddress(next.address)) {
     next.step = 'address'; next.address = '';

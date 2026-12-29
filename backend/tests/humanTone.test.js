@@ -49,7 +49,7 @@ test('prompts carry identity + human tone + hard rules', () => {
     assert.match(p, /Noorvia Enterprise/);
     assert.match(p, /Abdul Rauf/);
     assert.match(p, /HUMAN TONE/);
-    assert.match(p, /1-2 lines/);
+    assert.match(p, /2-4 complete lines/);
     assert.match(p, /Never invent prices/);
     assert.match(p, /Baji ONLY if/);
     assert.match(p, /NEVER reply in Hindi/);

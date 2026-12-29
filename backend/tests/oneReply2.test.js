@@ -33,6 +33,7 @@ Module._load = function (req, ...rest) {
   if (req === '../utils/hallucinationGuard') return { checkHallucination: () => ({ ok: true, rejectedTokens: [] }) };
   if (req === './sellerIdentity') return { getSellerIdentity: async () => ({ businessName: 'Nasir Website Service' }) };
   if (req.includes('productMatch')) return {
+    matchProduct: (text, products) => products.find((x) => String(x.name || '').toLowerCase() === String(text || '').toLowerCase()) || null,
     matchProductScored: (text, products) => {
       const p = products.find((x) => /college/i.test(text) && /college/i.test(x.name));
       return p ? { product: p, score: 9 } : null;
@@ -73,8 +74,8 @@ const ok = (c, n) => { assert.ok(c, n); passed++; console.log('PASS', n); };
   ok(!care3 || !care3.reply, 'case3 expert sawal smartReply ko jata hai');
 
   // 4/5. Demo: order agent product-not-found escalate NAHI karta
-  ok(transition(null, 'Demo bhej de', { products: PRODUCTS }) === null, 'case4 demo order agent nahi rokta');
-  ok(transition(null, 'Demo website bhej do', { products: PRODUCTS }) === null, 'case5 demo website order agent nahi rokta');
+  ok(transition(null, 'Demo bhej de', { products: PRODUCTS })?.action === 'media_request', 'case4 demo order agent ko field capture se rokta aur honest media reply deta');
+  ok(transition(null, 'Demo website bhej do', { products: PRODUCTS })?.action === 'media_request', 'case5 demo website order agent ko field capture se rokta aur honest media reply deta');
 
   // Global claim key: wohi number + wohi message, alag userId = ek claim
   const claim = (own, id) => `${own}:${id}`;

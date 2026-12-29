@@ -40,8 +40,6 @@ const PHRASES = [
   ['inshallah', 'ان شاء اللہ'],
   ['mashallah', 'ماشاء اللہ'],
   ['alhamdulillah', 'الحمد للہ'],
-  ['wrap ai', 'ریپ اے آئی'],
-  ['noorvia enterprise', 'نورویا انٹرپرائز'],
   ['cash on delivery', 'کیش آن ڈیلیوری'],
   ['free trial', 'فری ٹرائل'],
   ['voice note', 'وائس نوٹ'],
