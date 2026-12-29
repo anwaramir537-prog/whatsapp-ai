@@ -1,5 +1,6 @@
 const ProductMedia = require('../models/ProductMedia');
 const { normalize } = require('./faq');
+const { withTimeout } = require('../utils/withTimeout');
 
 // Words that signal the customer wants to SEE a product
 // Includes common Pakistani misspellings (vedio, foto, tasver...) — customers
@@ -187,12 +188,26 @@ async function findMediaForMessage(userId, text, contextProduct = '', historyTex
   // (ad video ke MBs) har maang par load karna slow/crash risk hai.
   // Chuni hui media ka data alag se lo; data khaali ho to null,
   // taake caller honest text bhejay, khamoshi nahi.
-  const items = await ProductMedia.find({ userId }).select('-data').lean();
+  // DB latke to bhi khamoshi nahi: timeout par null, caller honest
+  // text fallback bhejega (2026-12-29 demo silence audit).
+  let items;
+  try {
+    items = await withTimeout(ProductMedia.find({ userId }).select('-data').lean(), 8000, 'media list');
+  } catch (e) {
+    console.warn('Product media list failed:', e?.message || e);
+    return null;
+  }
   const picked = pickMedia(items, text, contextProduct, historyText);
   if (!picked) return null;
-  const full = picked._id
-    ? await ProductMedia.findById(picked._id).lean()
-    : picked;
+  let full;
+  try {
+    full = picked._id
+      ? await withTimeout(ProductMedia.findById(picked._id).lean(), 8000, 'media data')
+      : picked;
+  } catch (e) {
+    console.warn('Product media data failed:', e?.message || e);
+    return null;
+  }
   if (!full || !full.data || !full.data.length) return null;
   return withBuffer(full);
 }
