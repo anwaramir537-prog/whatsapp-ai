@@ -12,6 +12,7 @@ const chatSchema = new mongoose.Schema(
     customerName: { type: String, default: null }, // welcome mein poochha gaya naam
     addressPref: { type: String, default: null }, // 'bhai'|'sister'|'neutral' customer correction
     nameAskedAt: { type: Date, default: null }, // naam sirf ek dafa poochho
+    pendingCustomerIntent: { type: String, default: null }, // first question preserved until name capture
     lastAlertAt: { type: Date, default: null },
     followUpSentAt: { type: Date, default: null },
     humanHandoverUntil: { type: Date, default: null },

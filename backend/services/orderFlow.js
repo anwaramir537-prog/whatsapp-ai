@@ -12,6 +12,7 @@ const AgentEscalation = require('../models/AgentEscalation');
 const FAQ = require('../models/FAQ');
 const { transition, parseOrderIntent, needsEscalation } = require('./orderAgent');
 const { findMediaForMessage } = require('./productMedia');
+const { isValidCustomerName } = require('../utils/customerName');
 
 function isOrderIntent(text) {
   return parseOrderIntent(text).intent;
@@ -62,8 +63,25 @@ async function handleOrderFlow({ userId, contactId, text, senderPhone = '', ownP
     const faqs = await FAQ.find({ userId }).select('question answer').limit(500).lean();
     faqText = faqs.map((f) => `${f.question || ''} ${f.answer || ''}`).join(' ');
   } catch {}
-  const result = transition(state, text, { products, productContext: chat?.productContext || null, faqText, senderPhone, ownPhone });
+  const transitionArgs = { products, productContext: chat?.productContext || null, faqText, senderPhone, ownPhone };
+  let result = transition(state, text, transitionArgs);
   if (!result) return null;
+
+  // Welcome capture already stored the customer's personal name. Seed it
+  // into the order state so physical orders do not ask the name a second
+  // time, and service orders can proceed past the optional business/name
+  // field without confusing the customer identity with an invented value.
+  const savedCustomerName = isValidCustomerName(chat?.customerName) ? chat.customerName : '';
+  if (result.state && savedCustomerName && result.action !== 'media_request') {
+    result.state = { ...result.state, name: result.state.name || savedCustomerName };
+    if (result.state.step === 'business' && !result.state.businessName) {
+      const advanced = transition(result.state, savedCustomerName, transitionArgs);
+      if (advanced) result = advanced;
+    } else if (result.state.step === 'name') {
+      const advanced = transition(result.state, savedCustomerName, transitionArgs);
+      if (advanced) result = advanced;
+    }
+  }
 
   // Demo/picture maang: poster mile to media + resume caption, na mile
   // to saaf text + resume. Order state waisi ki waisi (field capture

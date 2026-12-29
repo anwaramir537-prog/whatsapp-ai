@@ -20,15 +20,16 @@ const Settings = require('../models/Settings');
 const User = require('../models/User');
 const { planStatus } = require('../utils/plan');
 const { synthesizeTTSAudio } = require('./tts');
-const { createInboundGuard, createContactQueue } = require('../utils/inboundGuard');
+const { createInboundGuard, createContactQueue, claimUpsertMessages } = require('../utils/inboundGuard');
 const Message = require('../models/Message');
 const FAQ = require('../models/FAQ');
 const Product = require('../models/Product');
 const ProductMedia = require('../models/ProductMedia');
 const { choosePrimaryAccount } = require('../utils/primaryAccount');
 const Chat = require('../models/Chat');
-const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, isValidCustomerName } = require('../utils/customerName');
+const { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, isValidCustomerName, recoverCustomerName } = require('../utils/customerName');
 const { withTimeout } = require('../utils/withTimeout');
+const { matchProduct } = require('../utils/productMatch');
 
 let CURRENT_LOG_LEVEL = process.env.LOG_LEVEL || process.env.BAILEYS_LOG_LEVEL || 'info';
 
@@ -251,16 +252,18 @@ async function initBaileysInner(userId, io, opts = {}) {
   });
 
   sock.ev.on('messages.upsert', async (m) => {
-    // Zombie socket (reconnect ke baad purana) kabhi jawab na de:
-    // 2026-12-27 live bug mein har message par do jawab aye thay.
+    // Zombie socket (reconnect ke baad purana) kabhi jawab na de.
     if (sessions.get(id) !== entry) return;
-    const first = m?.messages?.[0];
-    if (!inboundGuard.shouldProcess({ userId: id, type: m?.type, key: first?.key, messageTimestamp: first?.messageTimestamp })) return;
-    const queueKey = `${id}:${first?.key?.remoteJid || ''}`;
-    return contactQueue.enqueue(queueKey, async () => {
-    try {
-      const up = m?.messages?.[0];
-      if (!up) return;
+    // Baileys ek upsert event mein multiple messages de sakta hai.
+    // Har message ko apne dedupe + contact queue se process karo;
+    // pehle sirf messages[0] chalne se baqi inbound messages kho jate thay.
+    const jobs = [];
+    const acceptedMessages = claimUpsertMessages({ userId: id, type: m?.type, messages: m?.messages, guard: inboundGuard });
+    for (const up of acceptedMessages) {
+      const queueKey = `${id}:${up?.key?.remoteJid || ''}`;
+      jobs.push(contactQueue.enqueue(queueKey, async () => {
+      try {
+        if (!up) return;
       if (up?.key?.fromMe) return; // ignore our own messages
       const from = up.key.remoteJid;
       // WhatsApp now hides many numbers behind @lid addresses. Messages
@@ -285,11 +288,12 @@ async function initBaileysInner(userId, io, opts = {}) {
         try { await sock.readMessages([up.key]); } catch {}
         try { await sock.sendPresenceUpdate('available', presenceJid); } catch {}
         try {
-          const buf = await downloadMediaMessage(up, 'buffer', {}, {
+          const buf = await withTimeout(downloadMediaMessage(up, 'buffer', {}, {
             logger: entry.logger,
             reuploadRequest: sock.updateMediaMessage,
-          });
-          text = await toRomanUrdu(await transcribeAudio(buf, up.message.audioMessage.mimetype));
+          }), 12000, 'voice download');
+          const transcript = await withTimeout(transcribeAudio(buf, up.message.audioMessage.mimetype), 15000, 'voice transcription');
+          text = await withTimeout(toRomanUrdu(transcript), 8000, 'Urdu normalization');
           console.log('🎙️ Voice message transcribed');
         } catch (e) {
           console.warn('Voice transcription failed:', e?.message || e);
@@ -426,20 +430,62 @@ async function initBaileysInner(userId, io, opts = {}) {
       // nahi). Ab naam Chat mein save + har jawab mein izzat wala
       // address (Wahab bhai / Nadia sister / ambiguous neutral).
       let customerAddressEarly = '';
+      let pendingIntentToReplay = '';
+      let chatDoc = null;
       try {
-        const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState').lean();
+        chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState pendingCustomerIntent').lean();
         const correction = extractAddressCorrection(text);
-        const storedName = isValidCustomerName(chatDoc?.customerName) ? chatDoc.customerName : '';
+        const storedName = recoverCustomerName(chatDoc);
         const askedName = (!!chatDoc?.nameAskedAt || ['name', 'business'].includes(chatDoc?.orderState?.step)) && !storedName;
-        const name = extractCustomerName(text, { asked: askedName });
+        let name = extractCustomerName(text, { asked: askedName });
+        // If the customer replies with a product choice instead of their
+        // name, never save that product as the person's name.
+        if (name && chatDoc?.pendingCustomerIntent) {
+          try {
+            const sellerProducts = await withTimeout(Product.find({ userId: id }).limit(500).lean(), 5000, 'name/product check');
+            if (matchProduct(name, sellerProducts || [])) name = '';
+          } catch {}
+        }
         const set = {};
-        if (name) set.customerName = name;
-        else if (chatDoc?.customerName && !storedName) set.customerName = ''; // purana ghalat naam (Hi) saaf
+        if (name) {
+          set.customerName = name;
+          if (chatDoc?.pendingCustomerIntent) {
+            pendingIntentToReplay = String(chatDoc.pendingCustomerIntent);
+            set.pendingCustomerIntent = null;
+          }
+        } else if (chatDoc?.customerName && !storedName) set.customerName = ''; // purana ghalat naam (Hi) saaf
         if (correction) set.addressPref = correction;
         if (Object.keys(set).length) await Chat.updateOne({ userId: id, contactId: from }, { $set: set }, { upsert: true });
         customerAddressEarly = addressFor(name || storedName || '', correction || chatDoc?.addressPref || '');
       } catch {}
+
+      // Name-first onboarding: do not combine the first name question with
+      // product/service questions. Preserve the original customer intent,
+      // then replay it once their name is captured on a later message.
+      const nameAskedAtMs = chatDoc?.nameAskedAt ? new Date(chatDoc.nameAskedAt).getTime() : 0;
+      const namePromptJustIssued = !customerAddressEarly && !pendingIntentToReplay &&
+        (!!chatDoc?.pendingCustomerIntent || /naam kya hai/i.test(String(hookSentText || '')) ||
+          (nameAskedAtMs > 0 && Date.now() - nameAskedAtMs < 15000));
+      if (namePromptJustIssued) {
+        const greetingOnly = /^(hi|hello|hey|salam|assalamualaikum|assalamu alaikum|aoa|ok|okay|theek|theek hai|ji|haan|han|thanks|shukriya)[.! ]*$/i.test(String(text || '').trim());
+        if (!greetingOnly) {
+          try { await Chat.updateOne({ userId: id, contactId: from }, { $set: { pendingCustomerIntent: String(text).slice(0, 500) } }, { upsert: true }); } catch {}
+        }
+        const askName = hookSentText || 'Assalamu Alaikum! Aap ka naam kya hai? Taake main aap ko naam se bula sakoon 😊';
+        try { await sendTypingAndReply(id, from, askName, presenceJid); }
+        catch { try { await withTimeout(sock.sendMessage(from, { text: askName }), 15000, 'welcome text fallback'); } catch {} }
+        emitUser(io, id, 'wa:reply', { userId: id, to: from, text: askName, source: 'welcome' });
+        try {
+          await Message.create({ userId: id, contactId: from, role: 'assistant', text: askName, source: 'welcome' });
+          await Chat.updateOne({ userId: id, contactId: from }, { $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } }, { upsert: true });
+        } catch {}
+        return;
+      }
+      if (pendingIntentToReplay) text = pendingIntentToReplay;
       const withAddress = (t) => humanFirst(t, customerAddressEarly);
+      if (customerAddressEarly && hookPending) {
+        hookPending = hookPending.replace(/\nWaise, aap ka naam kya hai\?[^\n]*/i, '').trim();
+      }
 
       // Welcome voice alag se NAHI bhejte (ek inbound = ek jawab +
       // usi jawab ki voice note). Pehle hook + welcome voice + jawab
@@ -474,10 +520,7 @@ async function initBaileysInner(userId, io, opts = {}) {
           const sendMedia = media.kind === 'video'
             ? sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption })
             : sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          await Promise.race([
-            sendMedia,
-            new Promise((_, reject) => setTimeout(() => reject(new Error('media send timeout')), 20000)),
-          ]);
+          await withTimeout(sendMedia, 20000, 'media send');
           console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
           try {
@@ -495,8 +538,8 @@ async function initBaileysInner(userId, io, opts = {}) {
           // saaf batao + konsi picture poochho, ek hi jawab.
           console.warn('Product media not matched for:', text.slice(0, 80), 'context:', mediaContext || '(history)');
           const ask = withHook(withAddress(mediaContext
-            ? `Maazrat, is ki picture abhi mere paas available nahi hai.${mediaResume ? ' ' + mediaResume : ' Koi aur sawal ho to likh dein, main jawab deta hun.'}`
-            : 'Ji bilkul, picture bhej deta hun. Konsi cheez ki picture chahiye? Naam likh dein, masalan college website.'));
+            ? `Maazrat, ${mediaContext} ki matching picture abhi available nahi hai. Aap kis product ya service ki picture chahte hain?${mediaResume ? ' ' + mediaResume : ''}`
+            : 'Ji bilkul, konsi cheez ki picture chahiye? Naam ya product bata dein.'));
           try { await sendTypingAndReply(id, from, ask, presenceJid); }
           catch { await sock.sendMessage(from, { text: ask }); }
           try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
@@ -552,10 +595,19 @@ async function initBaileysInner(userId, io, opts = {}) {
             // Demo/picture poster + resume caption, ek hi message.
             try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
             try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
-            if (flow.media.kind === 'video') {
-              await sock.sendMessage(from, { video: flow.media.data, mimetype: flow.media.mimetype, caption: out });
-            } else {
-              await sock.sendMessage(from, { image: flow.media.data, mimetype: flow.media.mimetype, caption: out });
+            try {
+              const mediaSend = flow.media.kind === 'video'
+                ? sock.sendMessage(from, { video: flow.media.data, mimetype: flow.media.mimetype, caption: out })
+                : sock.sendMessage(from, { image: flow.media.data, mimetype: flow.media.mimetype, caption: out });
+              await withTimeout(mediaSend, 20000, 'order media send');
+            } catch (mediaError) {
+              console.warn('Order-flow media send failed:', mediaError?.message || mediaError);
+              const fallback = 'Maazrat, media abhi send nahi ho saki. Aap kis product ya service ki picture chahte hain?';
+              try { await sendTypingAndReply(id, from, fallback, presenceJid); }
+              catch { try { await withTimeout(sock.sendMessage(from, { text: fallback }), 15000, 'order media fallback'); } catch {} }
+              emitUser(io, id, 'wa:reply', { userId: id, to: from, text: fallback, source: 'media' });
+              try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: fallback, source: 'media' }); } catch {}
+              return;
             }
             console.log(`🖼️ Order-flow media sent: ${flow.media.name}`);
             emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${flow.media.kind}] ${flow.media.name}`, source: 'media' });
@@ -609,6 +661,22 @@ async function initBaileysInner(userId, io, opts = {}) {
         console.warn('Business link failed:', e?.message || e);
       }
 
+      // Media guard (defense in depth): demo/picture maang FAQ/smart
+      // reply ko kabhi na jaye — poster na mile to bhi honest text,
+      // FAQ ka rate wala jawab demo maang ka jawab nahi hai.
+      if (wantsMedia(text)) {
+        let resume = '';
+        try {
+          const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('orderState').lean();
+          resume = resumePrompt(chatDoc?.orderState || null);
+        } catch {}
+        const ask = withHook(withAddress(`Maazrat, is ki picture abhi mere paas available nahi hai.${resume ? ' ' + resume : ' Konsi cheez ki picture chahiye, naam likh dein.'}`));
+        try { await sendTypingAndReply(id, from, ask, presenceJid); }
+        catch { await sock.sendMessage(from, { text: ask }); }
+        try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
+        return;
+      }
+
       // Smart-reply pipeline: FAQ -> AI
       console.log('🔹 Using user FAQ for smart reply');
       emitUser(io, id, 'wa:typing', { userId: id, to: from, typing: true });
@@ -626,7 +694,7 @@ async function initBaileysInner(userId, io, opts = {}) {
         history = recent
           .reverse()
           .slice(0, -1) // drop the current inbound message, just saved above
-          .filter((m) => m.text && !m.text.startsWith('[') && !['hook', 'media', 'link', 'welcome-voice', 'care'].includes(m.source))
+          .filter((m) => m.text && !m.text.startsWith('[') && !['hook', 'media', 'link', 'welcome', 'welcome-voice', 'care'].includes(m.source))
           .map((m) => ({ role: m.role, text: String(m.text).slice(0, 500) }));
       } catch {}
       // Welcome hook ja chuka hai to smart reply ko history mein dikhao,
@@ -642,11 +710,23 @@ async function initBaileysInner(userId, io, opts = {}) {
         const name = extractCustomerName(text, { asked: !!chatDoc?.nameAskedAt && !chatDoc?.customerName });
         const set = {};
         if (name) set.customerName = name;
+        else if (storedName && chatDoc?.customerName !== storedName) set.customerName = storedName; // orderState se recover / ghalat naam (Hi) theek
         if (correction) set.addressPref = correction;
         if (Object.keys(set).length) await Chat.updateOne({ userId: id, contactId: from }, { $set: set }, { upsert: true });
-        customerAddress = addressFor(name || chatDoc?.customerName || '', correction || chatDoc?.addressPref || '');
+        customerAddress = customerAddressEarly || addressFor(name || recoverCustomerName(chatDoc) || '', correction || chatDoc?.addressPref || '');
       } catch {}
-      const reply = await smartReply({ userId: id, text, history, aiEnabled, threshold, customerAddress });
+      let reply;
+      try {
+        reply = await withTimeout(
+          smartReply({ userId: id, text, history, aiEnabled, threshold, customerAddress }),
+          20000,
+          'smart reply'
+        );
+      } catch (e) {
+        console.warn('Smart reply timed out/failed; using text fallback:', e?.message || e);
+        const { fallbackReply } = require('../utils/fallbackReply');
+        reply = { source: 'fallback', text: humanFirst(fallbackReply(text, history), customerAddress) };
+      }
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
       const outText = withHook(reply.text);
@@ -682,13 +762,15 @@ async function initBaileysInner(userId, io, opts = {}) {
       } catch {}
     } catch (e) {
       console.error('messages.upsert error:', e?.message || e);
-    } finally {
-      const key0 = m?.messages?.[0]?.key;
-      const pausedJid = (key0?.remoteJid && key0.remoteJid.endsWith('@lid') && key0.remoteJidAlt) ? key0.remoteJidAlt : key0?.remoteJid;
-      try { await sock.sendPresenceUpdate('paused', pausedJid); } catch {}
-      emitUser(io, id, 'wa:typing', { userId: id, to: m?.messages?.[0]?.key?.remoteJid, typing: false });
+      } finally {
+        const key0 = up?.key;
+        const pausedJid = (key0?.remoteJid && key0.remoteJid.endsWith('@lid') && key0.remoteJidAlt) ? key0.remoteJidAlt : key0?.remoteJid;
+        try { await sock.sendPresenceUpdate('paused', pausedJid); } catch {}
+        emitUser(io, id, 'wa:typing', { userId: id, to: key0?.remoteJid, typing: false });
+      }
+      }));
     }
-    });
+    await Promise.all(jobs);
   });
 
   return entry;

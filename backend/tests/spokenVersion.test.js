@@ -142,12 +142,12 @@ test('buildElevenLabsRequest: v4 no speed, v2 fallback full settings no language
   assert.strictEqual(v2.voice_settings.use_speaker_boost, true);
 });
 
-test('elevenLabsModelAttempts: primary then multilingual v2 fallback once', () => {
+test('elevenLabsModelAttempts: Urdu-capable primary only; non-Urdu v2 fallback excluded', () => {
   const { elevenLabsModelAttempts } = require('../services/tts');
-  assert.deepStrictEqual(elevenLabsModelAttempts({}), ['eleven_v3', 'eleven_multilingual_v2']);
+  assert.deepStrictEqual(elevenLabsModelAttempts({}), ['eleven_v3']);
   assert.deepStrictEqual(
     elevenLabsModelAttempts({ ELEVENLABS_TTS_MODEL: 'eleven_multilingual_v2' }),
-    ['eleven_v3', 'eleven_multilingual_v2']
+    ['eleven_v3']
   );
 });
 
