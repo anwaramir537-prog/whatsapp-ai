@@ -54,7 +54,57 @@ const sessions = new Map(); // userId -> { sock, status, clearAuth, logger }
 // Media/handler diagnostics healthz par: demo silence ki wajah
 // guess na karni pare — aakhri media attempt, nateeja aur handler
 // kis stage par hai, sab nazar aye (koi secret nahi).
-const handlerDiag = { stage: 'idle', stageAt: null, lastMediaAt: null, lastMediaPicked: null, lastMediaResult: null, lastMediaError: null };
+const handlerDiag = { stage: 'idle', stageAt: null, lastMediaAt: null, lastMediaPicked: null, lastMediaResult: null, lastMediaError: null,
+  lastMediaMessageId: null, lastMediaJidType: null, lastMediaAltJidType: null, lastMediaBytes: null,
+  lastMediaMimetype: null, lastMediaMagic: null, lastMediaCaptionLen: null,
+  lastMediaReceiptStatus: null, lastMediaReceiptAt: null, lastMediaRetriedTo: null };
+const mediaReceiptWaiters = new Map(); // messageId -> resolve(status)
+function jidType(jid) { const j = String(jid || ''); return j.endsWith('@lid') ? 'lid' : j.endsWith('@s.whatsapp.net') ? 'pn' : j.endsWith('@g.us') ? 'group' : j ? 'other' : null; }
+function noteMediaReceipt(messageId, status) {
+  if (!messageId || status == null) return;
+  if (handlerDiag.lastMediaMessageId === messageId) {
+    handlerDiag.lastMediaReceiptStatus = status;
+    handlerDiag.lastMediaReceiptAt = new Date().toISOString();
+  }
+  const waiter = mediaReceiptWaiters.get(messageId);
+  if (waiter && Number(status) >= 3) { mediaReceiptWaiters.delete(messageId); waiter(Number(status)); }
+}
+// Poster send: sirf sendMessage resolve hona delivery nahi hai
+// (2026-12-31 21:05 PKT: result 'sent' record, poster customer ko
+// nahi mila). Message id + receipt track karo; LID chat par
+// delivery receipt na aye aur PN alt JID mojood ho to ek dafa
+// PN par dobara bhejo. Duplicate poster khamoshi se behtar hai.
+async function sendMediaTracked(sock, from, altJid, media, caption) {
+  const cap = String(caption || '').slice(0, 1000);
+  handlerDiag.lastMediaBytes = media.data?.length || media.bytes || null;
+  handlerDiag.lastMediaMimetype = media.mimetype || null;
+  handlerDiag.lastMediaMagic = media.magic || null;
+  handlerDiag.lastMediaCaptionLen = cap.length;
+  handlerDiag.lastMediaJidType = jidType(from);
+  handlerDiag.lastMediaAltJidType = jidType(altJid);
+  handlerDiag.lastMediaReceiptStatus = null;
+  handlerDiag.lastMediaReceiptAt = null;
+  handlerDiag.lastMediaRetriedTo = null;
+  const payload = media.kind === 'video'
+    ? { video: media.data, mimetype: media.mimetype, caption: cap }
+    : { image: media.data, mimetype: media.mimetype, caption: cap };
+  const sent = await withTimeout(sock.sendMessage(from, payload), 20000, 'media send');
+  const msgId = sent?.key?.id || null;
+  handlerDiag.lastMediaMessageId = msgId;
+  if (!msgId) throw new Error('media send returned no message id');
+  const canRetryPn = jidType(from) === 'lid' && altJid && jidType(altJid) === 'pn';
+  if (!canRetryPn) return sent;
+  const delivered = await new Promise((resolve) => {
+    const timer = setTimeout(() => { mediaReceiptWaiters.delete(msgId); resolve(false); }, 10000);
+    mediaReceiptWaiters.set(msgId, () => { clearTimeout(timer); resolve(true); });
+  });
+  if (delivered) return sent;
+  console.warn('🖼️ Media delivery receipt nahi aya LID par, PN JID par retry:', media.name);
+  handlerDiag.lastMediaRetriedTo = 'pn';
+  const retry = await withTimeout(sock.sendMessage(altJid, payload), 20000, 'media send pn retry');
+  if (retry?.key?.id) handlerDiag.lastMediaMessageId = retry.key.id;
+  return retry;
+}
 function setStage(stage) { handlerDiag.stage = stage; handlerDiag.stageAt = new Date().toISOString(); }
 function mediaHealth() { return { ...handlerDiag }; }
 const pendingInit = new Map(); // userId -> Promise (init race: do socket = do jawab)
@@ -250,6 +300,7 @@ async function initBaileysInner(userId, io, opts = {}) {
 
   sock.ev.on('messages.update', (updates) => {
     for (const u of updates) {
+      noteMediaReceipt(u.key?.id, u.update?.status ?? u.status);
       if (u.status === 409 || u.status === 410) {
         // message retry requested/failed
         console.warn('🧩 Message update', { key: u.key, status: u.status });
@@ -257,6 +308,9 @@ async function initBaileysInner(userId, io, opts = {}) {
     }
   });
 
+  try { sock.ev.on('message-receipt.update', (receipts) => {
+    for (const r of receipts || []) noteMediaReceipt(r.key?.id, r.receipt?.receiptTimestamp ? 3 : null);
+  }); } catch {}
   sock.ev.on('messages.upsert', async (m) => {
     // Zombie socket (reconnect ke baad purana) kabhi jawab na de.
     if (sessions.get(id) !== entry) return;
@@ -534,10 +588,7 @@ async function initBaileysInner(userId, io, opts = {}) {
           const mediaCaption = withHook(withAddress(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`));
           // Media send latak jaye to customer khamoshi mein na rahe:
           // 20s timeout ke baad catch honest text bhejega.
-          const sendMedia = media.kind === 'video'
-            ? sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption })
-            : sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
-          await withTimeout(sendMedia, 20000, 'media send');
+          await sendMediaTracked(sock, from, presenceJid !== from ? presenceJid : null, media, mediaCaption);
           handlerDiag.lastMediaResult = 'sent';
           console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
@@ -619,10 +670,7 @@ async function initBaileysInner(userId, io, opts = {}) {
             try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
             try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
             try {
-              const mediaSend = flow.media.kind === 'video'
-                ? sock.sendMessage(from, { video: flow.media.data, mimetype: flow.media.mimetype, caption: out })
-                : sock.sendMessage(from, { image: flow.media.data, mimetype: flow.media.mimetype, caption: out });
-              await withTimeout(mediaSend, 20000, 'order media send');
+              await sendMediaTracked(sock, from, presenceJid !== from ? presenceJid : null, flow.media, out);
             } catch (mediaError) {
               console.warn('Order-flow media send failed:', mediaError?.message || mediaError);
               const fallback = 'Maazrat, media abhi send nahi ho saki. Aap kis product ya service ki picture chahte hain?';

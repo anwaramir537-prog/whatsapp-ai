@@ -116,11 +116,36 @@ function termTokens(term) {
 // With .lean(), Mongoose returns Buffer fields as BSON Binary objects, which
 // Baileys cannot send (it crashes reading toString of undefined). Convert
 // the stored bytes back into a real Node Buffer before returning.
+// Poster "sent" record hota tha lekin customer ko nahi milta tha
+// (2026-12-31 21:05 PKT). Payload ki asal shakal check karo:
+// BSON Binary ko us ki asal lambai tak kaato, magic bytes se
+// mimetype theek karo, kharab/khaali data par null (honest text).
+function detectMediaType(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { kind: 'image', mimetype: 'image/jpeg', magic: 'jpeg' };
+  if (buf.slice(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))) return { kind: 'image', mimetype: 'image/png', magic: 'png' };
+  if (buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP') return { kind: 'image', mimetype: 'image/webp', magic: 'webp' };
+  if (buf.slice(0, 3).toString('ascii') === 'GIF') return { kind: 'image', mimetype: 'image/gif', magic: 'gif' };
+  if (buf.slice(4, 8).toString('ascii') === 'ftyp') return { kind: 'video', mimetype: 'video/mp4', magic: 'mp4' };
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return { kind: 'video', mimetype: 'video/webm', magic: 'webm' };
+  return null;
+}
 function withBuffer(item) {
-  if (item && item.data && !Buffer.isBuffer(item.data)) {
-    const raw = item.data.buffer || item.data;
-    item.data = Buffer.from(raw);
+  if (!item || !item.data) return item;
+  if (!Buffer.isBuffer(item.data)) {
+    const bin = item.data;
+    const raw = bin.buffer || bin;
+    let buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    const len = typeof bin.length === 'function' ? bin.length() : (typeof bin.position === 'number' ? bin.position : buf.length);
+    if (len > 0 && len < buf.length) buf = buf.slice(0, len);
+    item.data = Buffer.from(buf);
   }
+  const detected = detectMediaType(item.data);
+  if (!detected) return null;
+  item.magic = detected.magic;
+  item.mimetype = detected.mimetype;
+  item.kind = detected.kind;
+  item.bytes = item.data.length;
   return item;
 }
 
@@ -330,4 +355,4 @@ async function findMediaForMessage(userId, text, contextProduct = '', historyTex
   return withBuffer(full);
 }
 
-module.exports = { findMediaForMessage, wantsMedia, requestedKind, pickMedia };
+module.exports = { findMediaForMessage, wantsMedia, requestedKind, pickMedia, detectMediaType, withBuffer };
