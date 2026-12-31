@@ -57,17 +57,70 @@ const sessions = new Map(); // userId -> { sock, status, clearAuth, logger }
 const handlerDiag = { stage: 'idle', stageAt: null, lastMediaAt: null, lastMediaPicked: null, lastMediaResult: null, lastMediaError: null,
   lastMediaMessageId: null, lastMediaJidType: null, lastMediaAltJidType: null, lastMediaBytes: null,
   lastMediaMimetype: null, lastMediaMagic: null, lastMediaCaptionLen: null,
-  lastMediaReceiptStatus: null, lastMediaReceiptAt: null, lastMediaRetriedTo: null };
+  lastMediaReceiptStatus: null, lastMediaReceiptAt: null, lastMediaRetriedTo: null,
+  lastMediaReceiptLabel: null, lastMediaDelivery: null, lastMediaAttempts: null,
+  lastMediaConvertedFrom: null, lastMediaOutBytes: null, lastMediaOutMimetype: null };
 const mediaReceiptWaiters = new Map(); // messageId -> resolve(status)
+const mediaAttemptIds = new Set(); // current send ke tamam attempt message ids
 function jidType(jid) { const j = String(jid || ''); return j.endsWith('@lid') ? 'lid' : j.endsWith('@s.whatsapp.net') ? 'pn' : j.endsWith('@g.us') ? 'group' : j ? 'other' : null; }
+// Baileys WAMessageStatus: 0 ERROR, 1 PENDING, 2 SERVER_ACK,
+// 3 DELIVERY_ACK, 4 READ, 5 PLAYED. Status 2 delivery NAHI hai —
+// sirf server ne message le liya (2026-12-31 21:11 PKT: receipt
+// status 2, poster Nasir ko nahi mila). Delivery sirf >=3 hai.
+function receiptLabel(status) {
+  return ({ 0: 'error', 1: 'pending', 2: 'server-ack', 3: 'delivery-ack', 4: 'read', 5: 'played' })[Number(status)] || 'unknown';
+}
 function noteMediaReceipt(messageId, status) {
   if (!messageId || status == null) return;
-  if (handlerDiag.lastMediaMessageId === messageId) {
-    handlerDiag.lastMediaReceiptStatus = status;
-    handlerDiag.lastMediaReceiptAt = new Date().toISOString();
+  if (handlerDiag.lastMediaMessageId === messageId || mediaAttemptIds.has(messageId)) {
+    const prev = Number(handlerDiag.lastMediaReceiptStatus || 0);
+    if (Number(status) >= prev) {
+      handlerDiag.lastMediaReceiptStatus = Number(status);
+      handlerDiag.lastMediaReceiptLabel = receiptLabel(status);
+      handlerDiag.lastMediaReceiptAt = new Date().toISOString();
+      if (Number(status) >= 3) handlerDiag.lastMediaDelivery = 'delivered';
+      else if (Number(status) === 2 && handlerDiag.lastMediaDelivery !== 'delivered') handlerDiag.lastMediaDelivery = 'server-ack-only';
+    }
   }
   const waiter = mediaReceiptWaiters.get(messageId);
   if (waiter && Number(status) >= 3) { mediaReceiptWaiters.delete(messageId); waiter(Number(status)); }
+}
+function waitDeliveryAck(msgId, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { mediaReceiptWaiters.delete(msgId); resolve(false); }, ms);
+    mediaReceiptWaiters.set(msgId, () => { clearTimeout(timer); resolve(true); });
+  });
+}
+// WhatsApp imageMessage asal mein jpeg hai; webp/png/gif image ke
+// tor par bhejna recipient par khamoshi se drop ho sakta hai
+// (2026-12-31: College poster 586798 bytes image/webp, server-ack
+// aya, delivery nahi). Non-jpeg image ko jpeg mein convert karo;
+// sharp na mile/fail ho to document fallback (file har haal mein
+// pohanchti hai), image-webp dobara nahi.
+async function prepareImagePayload(media, cap) {
+  if (media.mimetype === 'image/jpeg') {
+    return { payload: { image: media.data, mimetype: 'image/jpeg', caption: cap }, convertedFrom: null, outMimetype: 'image/jpeg', outBytes: media.data.length };
+  }
+  try {
+    const sharp = require('sharp');
+    const jpeg = await sharp(media.data)
+      .rotate()
+      .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    if (jpeg && jpeg.length > 100) {
+      return { payload: { image: jpeg, mimetype: 'image/jpeg', caption: cap }, convertedFrom: media.mimetype, outMimetype: 'image/jpeg', outBytes: jpeg.length };
+    }
+    throw new Error('jpeg conversion empty');
+  } catch (e) {
+    console.warn('🖼️ Image jpeg conversion failed, document fallback:', e?.message || e);
+    const ext = String(media.mimetype || 'image/webp').split('/')[1] || 'webp';
+    return {
+      payload: { document: media.data, mimetype: media.mimetype, fileName: `${String(media.name || 'poster').replace(/[^\w\- ]+/g, '').trim() || 'poster'}.${ext}`, caption: cap },
+      convertedFrom: `${media.mimetype}->document`, outMimetype: media.mimetype, outBytes: media.data.length,
+    };
+  }
 }
 // Poster send: sirf sendMessage resolve hona delivery nahi hai
 // (2026-12-31 21:05 PKT: result 'sent' record, poster customer ko
@@ -83,27 +136,62 @@ async function sendMediaTracked(sock, from, altJid, media, caption) {
   handlerDiag.lastMediaJidType = jidType(from);
   handlerDiag.lastMediaAltJidType = jidType(altJid);
   handlerDiag.lastMediaReceiptStatus = null;
+  handlerDiag.lastMediaReceiptLabel = null;
   handlerDiag.lastMediaReceiptAt = null;
   handlerDiag.lastMediaRetriedTo = null;
-  const payload = media.kind === 'video'
-    ? { video: media.data, mimetype: media.mimetype, caption: cap }
-    : { image: media.data, mimetype: media.mimetype, caption: cap };
-  const sent = await withTimeout(sock.sendMessage(from, payload), 20000, 'media send');
-  const msgId = sent?.key?.id || null;
-  handlerDiag.lastMediaMessageId = msgId;
-  if (!msgId) throw new Error('media send returned no message id');
-  const canRetryPn = jidType(from) === 'lid' && altJid && jidType(altJid) === 'pn';
-  if (!canRetryPn) return sent;
-  const delivered = await new Promise((resolve) => {
-    const timer = setTimeout(() => { mediaReceiptWaiters.delete(msgId); resolve(false); }, 10000);
-    mediaReceiptWaiters.set(msgId, () => { clearTimeout(timer); resolve(true); });
-  });
-  if (delivered) return sent;
-  console.warn('🖼️ Media delivery receipt nahi aya LID par, PN JID par retry:', media.name);
-  handlerDiag.lastMediaRetriedTo = 'pn';
-  const retry = await withTimeout(sock.sendMessage(altJid, payload), 20000, 'media send pn retry');
-  if (retry?.key?.id) handlerDiag.lastMediaMessageId = retry.key.id;
-  return retry;
+  handlerDiag.lastMediaDelivery = 'waiting';
+  handlerDiag.lastMediaAttempts = [];
+  mediaAttemptIds.clear();
+
+  let payload;
+  if (media.kind === 'video') {
+    payload = { video: media.data, mimetype: media.mimetype, caption: cap };
+    handlerDiag.lastMediaConvertedFrom = null;
+    handlerDiag.lastMediaOutMimetype = media.mimetype;
+    handlerDiag.lastMediaOutBytes = media.data?.length || null;
+  } else {
+    const prepared = await prepareImagePayload(media, cap);
+    payload = prepared.payload;
+    handlerDiag.lastMediaConvertedFrom = prepared.convertedFrom;
+    handlerDiag.lastMediaOutMimetype = prepared.outMimetype;
+    handlerDiag.lastMediaOutBytes = prepared.outBytes;
+  }
+
+  const attempts = [{ jid: from, label: jidType(from) || 'primary', payload }];
+  if (jidType(from) === 'lid' && altJid && jidType(altJid) === 'pn') {
+    attempts.push({ jid: altJid, label: 'pn', payload });
+  }
+  // Aakhri koshish document ke tor par asal chat par: image drop
+  // ho rahi ho to file phir bhi pohanch jati hai.
+  if (media.kind !== 'video' && !payload.document) {
+    const ext = handlerDiag.lastMediaOutMimetype === 'image/jpeg' ? 'jpg' : String(media.mimetype || '').split('/')[1] || 'jpg';
+    attempts.push({
+      jid: from, label: 'document',
+      payload: { document: payload.image, mimetype: handlerDiag.lastMediaOutMimetype, fileName: `${String(media.name || 'poster').replace(/[^\w\- ]+/g, '').trim() || 'poster'}.${ext}`, caption: cap },
+    });
+  }
+
+  let lastSent = null;
+  for (const attempt of attempts) {
+    if (attempt.label === 'pn') handlerDiag.lastMediaRetriedTo = 'pn';
+    if (attempt.label === 'document') handlerDiag.lastMediaRetriedTo = 'document';
+    const sent = await withTimeout(sock.sendMessage(attempt.jid, attempt.payload), 20000, `media send ${attempt.label}`);
+    const msgId = sent?.key?.id || null;
+    if (!msgId) throw new Error('media send returned no message id');
+    lastSent = sent;
+    handlerDiag.lastMediaMessageId = msgId;
+    mediaAttemptIds.add(msgId);
+    handlerDiag.lastMediaAttempts.push(attempt.label);
+    // Delivery sirf DELIVERY_ACK (>=3) hai; SERVER_ACK (2) par
+    // 'sent' kehna jhoot tha, poster customer ko nahi mila tha.
+    const delivered = await waitDeliveryAck(msgId, 10000);
+    if (delivered) { handlerDiag.lastMediaDelivery = 'delivered'; return sent; }
+    console.warn(`🖼️ Media delivery ack nahi aya (${attempt.label}), agli koshish:`, media.name);
+  }
+  handlerDiag.lastMediaDelivery = handlerDiag.lastMediaReceiptStatus === 2 ? 'server-ack-only' : 'no-ack';
+  // Caller honest sorry text bhejega (text usi chat mein deliver
+  // hota hai) — khamoshi aur jhoota 'sent' dono nahi.
+  throw new Error(`media delivery ack not received (${handlerDiag.lastMediaDelivery})`);
 }
 function setStage(stage) { handlerDiag.stage = stage; handlerDiag.stageAt = new Date().toISOString(); }
 function mediaHealth() { return { ...handlerDiag }; }
