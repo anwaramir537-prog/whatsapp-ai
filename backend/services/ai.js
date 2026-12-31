@@ -14,7 +14,9 @@ async function fetchJsonWithTimeout(url, options, timeoutMs = 15000) {
 
 const lastAiStatus = { lastOkAt: null, lastProvider: null, lastError: null, lastErrorAt: null };
 const GROQ_MODEL = 'openai/gpt-oss-120b';
-const GROQ_FALLBACK_MODEL = 'llama-3.3-70b-versatile';
+// llama-3.3-70b-versatile is account par exist nahi karta (healthz
+// lastError 2026-12-31 19:29 PKT) — fallback model par jaana matlab
+// pakki nakami. Primary fail ho to wohi primary ek dafa retry.
 function resolveGroqModel(raw) { return String(raw || '').trim() || GROQ_MODEL; }
 function aiHealth() {
   const order = buildProviderOrder(process.env.AI_PROVIDER || 'gemini');
@@ -131,9 +133,12 @@ async function groq(prompt, system) {
   const primary = resolveGroqModel(process.env.AI_MODEL_GROQ);
   try { return await groqCall(prompt, system, key, primary); }
   catch (e) {
-    if (primary === GROQ_FALLBACK_MODEL) throw e;
-    console.warn('Groq model failed, fallback model try:', primary, e?.message || e);
-    return groqCall(prompt, system, key, GROQ_FALLBACK_MODEL);
+    // Ek retry wohi primary model: gpt-oss reasoning model hai,
+    // kabhi reasoning tokens max_tokens kha kar content empty
+    // de deta hai ('groq empty'), kabhi lamhati rate-limit.
+    // Doosra model is account par verified nahi, is liye nahi.
+    console.warn('Groq primary failed, same-model retry:', primary, e?.message || e);
+    return groqCall(prompt, system, key, primary);
   }
 }
 async function groqCall(prompt, system, key, model) {
@@ -144,7 +149,11 @@ async function groqCall(prompt, system, key, model) {
       { role: 'user', content: prompt }
     ],
     temperature: Number(process.env.AI_TEMPERATURE || 0.7),
-    max_tokens: 1024,
+    // gpt-oss reasoning tokens bhi isi budget mein ginte hain;
+    // 1024 par content empty aa sakta hai. Budget barhao aur
+    // reasoning halki rakho taake jawab hamesha bane.
+    max_tokens: 2048,
+    ...(/^openai\/gpt-oss/i.test(model) ? { reasoning_effort: 'low' } : {}),
   };
   const { response: r, body: j } = await fetchJsonWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` }, body: JSON.stringify(body)

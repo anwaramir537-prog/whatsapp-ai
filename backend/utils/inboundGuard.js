@@ -81,11 +81,30 @@ function claimUpsertMessages({ userId, type, messages, guard }) {
 // Per-contact serial queue: replies to one customer are produced and
 // sent in order, never concurrently interleaved when the customer (or a
 // duplicate delivery) fires several messages at once.
-function createContactQueue() {
+function createContactQueue(opts = {}) {
+  // Watchdog: ek job kisi bina-timeout wali call (presence/DB) par
+  // latak jaye to us contact ki HAR agli message queue mein phans
+  // kar khamoshi ban jati thi (2026-12-31 demo silence: details ka
+  // jawab aya, phir demo maang par kuch nahi). Job maxJobMs se zyada
+  // chale to queue aage barh jati hai; latki job background mein
+  // khatam ho to bhi agli message jawab pa chuki hogi.
+  const maxJobMs = opts.maxJobMs ?? 90000;
   const chains = new Map();
   function enqueue(contactKey, job) {
     const prev = chains.get(contactKey) || Promise.resolve();
-    const run = prev.then(job, job);
+    const guarded = () => {
+      let timer;
+      return Promise.race([
+        Promise.resolve().then(job),
+        new Promise((resolve) => {
+          timer = setTimeout(() => {
+            console.warn(`⏰ Contact queue watchdog: job ${maxJobMs}ms se zyada latki, queue aage barha di (${contactKey})`);
+            resolve();
+          }, maxJobMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    const run = prev.then(guarded, guarded);
     // Keep the chain alive after a failure; drop the entry when drained.
     const tail = run.catch(() => {});
     chains.set(contactKey, tail);
