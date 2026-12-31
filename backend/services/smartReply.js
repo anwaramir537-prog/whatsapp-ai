@@ -37,6 +37,16 @@ async function rankFAQs(userId, text, history, limit = 12, deps = {}) {
 // ke jawab saaf kar ke jodo. Ek hi entry mile to bhi agla step
 // poochho taake jawab ek-line rata hua na lage. Fact sirf seller ke
 // data se — kuch invent nahi hota.
+// Sheher wala fact (Mirpur/Lahore/...) sirf tab jab customer ne
+// woh sheher khud poochha ho. 2026-12-31 retest: college details
+// par "Mirpur ke college" fact stitch ho gaya, sheher poochha hi
+// nahi tha — history/ranking usay upar le ayi thi.
+const CITY_WORDS = ['mirpur','lahore','karachi','islamabad','rawalpindi','faisalabad','multan','peshawar','quetta','gujranwala','sialkot','hyderabad','bahawalpur','sargodha','abbottabad','muzaffarabad','bagh','dhirkot','kotli','bhimber','rawalakot','gilgit','skardu'];
+function cityFactNotAsked(answer, text) {
+  const a = String(answer || '').toLowerCase();
+  const t = String(text || '').toLowerCase();
+  return CITY_WORDS.some((c) => new RegExp('\\b' + c + '\\b').test(a) && !new RegExp('\\b' + c + '\\b').test(t));
+}
 function composeStoredFacts(ranked, text) {
   const seen = new Set();
   const facts = [];
@@ -56,6 +66,7 @@ function composeStoredFacts(ranked, text) {
     // (2026-12-27: college price 9,999 par canned jawab).
     if (r.score < RELEVANT_FLOOR) continue;
     const a = cleanAnswer(r.item?.answer || '');
+    if (cityFactNotAsked(a, text)) continue;
     const key = a.toLowerCase();
     // Near-duplicate facts (2026-12-31: "Kis business ki website
     // banwani hai?" + "Kis business ki website banani hai?" dono
@@ -284,4 +295,4 @@ async function smartReplyInner({ userId, text, history = [], aiEnabled = true, t
   }
 }
 
-module.exports = { smartReply, composeStoredFacts, rankFAQs, productPriceReply, intentClarifyReply, inventedClaim, serviceAddressAsk };
+module.exports = { smartReply, composeStoredFacts, cityFactNotAsked, rankFAQs, productPriceReply, intentClarifyReply, inventedClaim, serviceAddressAsk };

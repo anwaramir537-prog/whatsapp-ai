@@ -51,6 +51,12 @@ function summarizeError(err) {
 }
 
 const sessions = new Map(); // userId -> { sock, status, clearAuth, logger }
+// Media/handler diagnostics healthz par: demo silence ki wajah
+// guess na karni pare — aakhri media attempt, nateeja aur handler
+// kis stage par hai, sab nazar aye (koi secret nahi).
+const handlerDiag = { stage: 'idle', stageAt: null, lastMediaAt: null, lastMediaPicked: null, lastMediaResult: null, lastMediaError: null };
+function setStage(stage) { handlerDiag.stage = stage; handlerDiag.stageAt = new Date().toISOString(); }
+function mediaHealth() { return { ...handlerDiag }; }
 const pendingInit = new Map(); // userId -> Promise (init race: do socket = do jawab)
 const inboundGuard = createInboundGuard();
 const contactQueue = createContactQueue();
@@ -307,30 +313,31 @@ async function initBaileysInner(userId, io, opts = {}) {
       // Let the customer see the message was read (blue ticks) and that we
       // are online, like a person opening the chat before replying. (The
       // account's own WhatsApp privacy settings can still hide these.)
-      try { await sock.readMessages([up.key]); } catch {}
-      try { await sock.sendPresenceUpdate('available', presenceJid); } catch {}
+      setStage('inbound');
+      try { await withTimeout(sock.readMessages([up.key]), 3000, 'read receipt'); } catch {}
+      try { await withTimeout(sock.sendPresenceUpdate('available', presenceJid), 3000, 'presence'); } catch {}
       console.log(`📩 Incoming message from userId ${id}`);
       emitUser(io, id, 'wa:incoming', { userId: id, from, text });
 
       // Persist inbound (bina caption wali image '[Image]' note hoti hai;
       // history filter '[' wale texts pehle hi chhor deta hai)
       try {
-        await connectDB();
+        await withTimeout(connectDB(), 8000, 'db connect');
         const ownNumber = String(sock.user?.id || '').split('@')[0].split(':')[0];
         // Duplicate account guard: khaali/purana account claim nahi
         // karega, sahi data wala primary hi jawab dega.
-        const primary = await resolvePrimaryForNumber(ownNumber, id);
+        const primary = await withTimeout(resolvePrimaryForNumber(ownNumber, id), 8000, 'primary resolve');
         if (primary.primaryId !== String(id)) {
           console.log(`♻️ Duplicate-number skip: userId ${id} primary nahi (primary ${primary.primaryId}), claim nahi kiya`);
           return;
         }
         const claimKey = up.key?.id ? `${ownNumber || id}:${up.key.id}` : null;
-        await Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null, claimKey });
-        await Chat.updateOne(
+        await withTimeout(Message.create({ userId: id, contactId: from, role: 'user', text: text || '[Image]', source: null, waMessageId: up.key?.id || null, claimKey }), 8000, 'inbound save');
+        await withTimeout(Chat.updateOne(
           { userId: id, contactId: from },
           { $setOnInsert: { counters: { total: 0, faq: 0, ai: 0, manual: 0 } }, $set: { lastMessageAt: new Date() }, $inc: { 'counters.total': 1 } },
           { upsert: true }
-        );
+        ), 8000, 'chat save');
       } catch (e) {
         if (e && (e.code === 11000 || /duplicate key/i.test(e.message || ''))) {
           console.log('♻️ Duplicate inbound claim — doosra handler jawab de raha hai, skip');
@@ -341,7 +348,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       // Load settings
       let aiEnabled = true, threshold = 0.42;
       try {
-        const s = await Settings.findOne({ userId: id }).lean();
+        const s = await withTimeout(Settings.findOne({ userId: id }).lean(), 5000, 'settings');
         if (s) { aiEnabled = !!s.aiEnabled; if (typeof s.faqThreshold === 'number') threshold = s.faqThreshold; }
       } catch {}
 
@@ -350,7 +357,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       // accounts without a stored expiry are never locked.
       let isOwnerAccount = false;
       try {
-        const owner = await User.findById(id).lean();
+        const owner = await withTimeout(User.findById(id).lean(), 5000, 'owner');
         if (owner) isOwnerAccount = planStatus(owner).isAdmin;
         if (owner && !planStatus(owner).active) {
           console.log(`🔒 Plan expired for userId ${id} — auto-reply skipped`);
@@ -433,7 +440,7 @@ async function initBaileysInner(userId, io, opts = {}) {
       let pendingIntentToReplay = '';
       let chatDoc = null;
       try {
-        chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState pendingCustomerIntent').lean();
+        chatDoc = await withTimeout(Chat.findOne({ userId: id, contactId: from }).select('customerName addressPref nameAskedAt orderState pendingCustomerIntent').lean(), 5000, 'name chat');
         const correction = extractAddressCorrection(text);
         const storedName = recoverCustomerName(chatDoc);
         const askedName = (!!chatDoc?.nameAskedAt || ['name', 'business'].includes(chatDoc?.orderState?.step)) && !storedName;
@@ -512,8 +519,11 @@ async function initBaileysInner(userId, io, opts = {}) {
             historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
           } catch {}
         }
+        if (wantsMedia(text)) { setStage('media-lookup'); handlerDiag.lastMediaAt = new Date().toISOString(); handlerDiag.lastMediaResult = 'lookup'; handlerDiag.lastMediaError = null; }
         const media = await withTimeout(findMediaForMessage(id, text, mediaContext, historyText), 10000, 'media lookup');
         if (media) {
+          handlerDiag.lastMediaPicked = media.name;
+          setStage('media-send');
           try { await withTimeout(sock.presenceSubscribe(presenceJid), 3000, 'presence'); } catch {}
           try { await withTimeout(sock.sendPresenceUpdate('composing', presenceJid), 3000, 'presence'); } catch {}
           const mediaCaption = withHook(withAddress(`${media.caption || media.name}${mediaResume ? '\n' + mediaResume : ''}`));
@@ -523,6 +533,7 @@ async function initBaileysInner(userId, io, opts = {}) {
             ? sock.sendMessage(from, { video: media.data, mimetype: media.mimetype, caption: mediaCaption })
             : sock.sendMessage(from, { image: media.data, mimetype: media.mimetype, caption: mediaCaption });
           await withTimeout(sendMedia, 20000, 'media send');
+          handlerDiag.lastMediaResult = 'sent';
           console.log(`🖼️ Product media sent: ${media.name} (${media.kind})`);
           emitUser(io, id, 'wa:reply', { userId: id, to: from, text: `[${media.kind}] ${media.name}`, source: 'media' });
           try {
@@ -536,6 +547,7 @@ async function initBaileysInner(userId, io, opts = {}) {
           return;
         }
         if (wantsMedia(text)) {
+          handlerDiag.lastMediaResult = 'not-matched';
           // Media maang par khamoshi kabhi nahi: poster na mile to
           // saaf batao + konsi picture poochho, ek hi jawab.
           console.warn('Product media not matched for:', text.slice(0, 80), 'context:', mediaContext || '(history)');
@@ -549,11 +561,15 @@ async function initBaileysInner(userId, io, opts = {}) {
         }
       } catch (e) {
         console.error('Product media send failed:', e?.message || e);
+        handlerDiag.lastMediaResult = 'send-failed';
+        handlerDiag.lastMediaError = String(e?.message || e).slice(0, 200);
         if (wantsMedia(text)) {
           try {
             const sorry = 'Maazrat, picture abhi bhejne mein masla aya. Thori dair baad dobara likh dein, main bhej dunga.';
-            try { await sendTypingAndReply(id, from, sorry, presenceJid); }
-            catch { try { await withTimeout(sock.sendMessage(from, { text: sorry }), 15000, 'media sorry fallback'); } catch {} }
+            // Sorry seedha text, typing delay nahi — customer pehle
+            // hi intezaar kar chuka hai, khamoshi aur na barhe.
+            try { await withTimeout(sock.sendMessage(from, { text: sorry }), 15000, 'media sorry'); }
+            catch { try { await sendTypingAndReply(id, from, sorry, presenceJid); } catch {} }
             await Message.create({ userId: id, contactId: from, role: 'assistant', text: sorry, source: 'media' });
           } catch {}
           return;
@@ -778,7 +794,10 @@ async function initBaileysInner(userId, io, opts = {}) {
       } finally {
         const key0 = up?.key;
         const pausedJid = (key0?.remoteJid && key0.remoteJid.endsWith('@lid') && key0.remoteJidAlt) ? key0.remoteJidAlt : key0?.remoteJid;
-        try { await sock.sendPresenceUpdate('paused', pausedJid); } catch {}
+        // Bina timeout ke ye presence latke to contact queue ruk
+        // jati thi aur agli message (demo) par khamoshi hoti thi.
+        try { await withTimeout(sock.sendPresenceUpdate('paused', pausedJid), 3000, 'presence paused'); } catch {}
+        setStage('idle');
         emitUser(io, id, 'wa:typing', { userId: id, to: key0?.remoteJid, typing: false });
       }
       }));
@@ -872,4 +891,4 @@ async function sendRaw(userId, jid, text) {
   try { await sock.sendMessage(jid, { text }); return true; } catch { return false; }
 }
 
-module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing, restoreAllSessions, sendRaw };
+module.exports = { initBaileys, getStatus, sendTypingAndReply, setGlobalLogLevel, getGlobalLogLevel, requestPairing, restoreAllSessions, sendRaw, mediaHealth };
