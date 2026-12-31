@@ -230,6 +230,41 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
   // pehle Online Shop ki baat, phir College ki, phir "demo bhej
   // de" — poster College ka jana chahiye, purana context nahi
   // jeetna chahiye. History score ko zyada wazan do.
+  // "Iska demo bhej de" jaisi anaphora maang mein sab se taza
+  // explicit topic jeetega (2026-12-31 20:53 PKT: college ki baat
+  // ke baad bhi purana Online Shop poster gaya, kyun ke history
+  // unordered token set thi aur stale order context score jod raha
+  // tha). History ko message segments mein ulta scan karo: sab se
+  // naye message mein jis media ka khaas (distinctive) lafz aye,
+  // wohi current topic hai. Order context sirf tab, jab recent
+  // history mein koi topic na mile.
+  const eligibleOwners = new Map();
+  for (const it of eligible) {
+    const own = new Set([it.name, ...(it.keywords || [])].filter(Boolean).flatMap(termTokens));
+    for (const t of own) eligibleOwners.set(t, (eligibleOwners.get(t) || 0) + 1);
+  }
+  const segments = String(historyText || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const segToks = tokens(segments[i]).map((t) => TOKEN_ALIASES[t] || t);
+    const candidates = [];
+    for (const it of eligible) {
+      const own = new Set([it.name, ...(it.keywords || [])].filter(Boolean).flatMap(termTokens));
+      const distinctive = [...own].filter((t) => t.length >= 4 && eligibleOwners.get(t) === 1);
+      const positions = distinctive.map((t) => segToks.indexOf(t)).filter((p) => p >= 0);
+      if (positions.length) candidates.push({ item: it, firstPos: Math.min(...positions), hits: positions.length });
+    }
+    if (candidates.length === 1) return candidates[0].item;
+    if (candidates.length > 1) {
+      // Ek hi message mein kai topic hon to pehle zikr wala topic
+      // aam tor par us message ka asal topic hota hai (bot jawab
+      // "aapke college ke liye..." se shuru hota hai). Barabar
+      // position par andaza nahi, score wale raste par jao.
+      candidates.sort((a, b) => a.firstPos - b.firstPos || b.hits - a.hits);
+      if (candidates[0].firstPos < candidates[1].firstPos) return candidates[0].item;
+      break;
+    }
+  }
+
   const ctxTokens = [...new Set(tokens(contextProduct).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)))];
   const histTokens = [...new Set(tokens(historyText).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)))];
   if (ctxTokens.length || histTokens.length) {
