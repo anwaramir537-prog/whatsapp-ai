@@ -57,11 +57,25 @@ function composeStoredFacts(ranked, text) {
     if (r.score < RELEVANT_FLOOR) continue;
     const a = cleanAnswer(r.item?.answer || '');
     const key = a.toLowerCase();
-    if (a && !seen.has(key)) { seen.add(key); facts.push(a); }
+    // Near-duplicate facts (2026-12-31: "Kis business ki website
+    // banwani hai?" + "Kis business ki website banani hai?" dono
+    // stitch ho gaye) — token overlap zyada ho to doosra chhoro.
+    const toks = new Set(key.split(/[^a-z0-9]+/).filter((w) => w.length >= 3));
+    const nearDup = facts.some((f) => {
+      const ft = new Set(f.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3));
+      const inter = [...toks].filter((w) => ft.has(w)).length;
+      return inter / Math.max(1, Math.min(toks.size, ft.size)) >= 0.6;
+    });
+    if (a && !seen.has(key) && !nearDup) { seen.add(key); facts.push(a); }
     if (facts.length >= 3) break;
   }
   if (!facts.length) return '';
-  const body = facts.map((f) => (/[.!?؟]$/.test(f) ? f : f + '.')).join(' ');
+  // Statement fact ho to pure clarifying-question facts hatao:
+  // customer ne type bata diya, bot phir "kis business?" poochhe
+  // to wohi farigh lagta hai (2026-12-31 retest).
+  const statements = facts.filter((f) => !/\?\s*$/.test(f));
+  const useFacts = statements.length ? statements : facts.slice(0, 1);
+  const body = useFacts.map((f) => (/[.!?؟]$/.test(f) ? f : f + '.')).join(' ');
   return body + ' Aur kuch maloom karna hai to bata dein, main hazir hoon.';
 }
 
@@ -137,10 +151,27 @@ async function composeFromFAQs({ text, history, ranked, identity, products, deps
   // mein na hon to reject — caller verbatim multi-fact fallback dega.
   const pack = ranked.map((r)=>`${r.item?.question||''} ${r.item?.answer||''}`).join(' ')
     + ' ' + (products||[]).map((p)=>`${p.name||''} ${p.price||''}`).join(' ');
-  if (inventedClaim(txt, pack)) throw new Error('invented_claim: team/expert dawa data mein nahi');
-  if (serviceAddressAsk(txt, text, products)) throw new Error('service_address: service par address maanga');
-  const guard = checkHallucination(txt, pack, text);
-  if (!guard.ok) throw new Error('hallucination_guard rejected: ' + guard.rejectedTokens.join(', '));
+  const validate = (t) => {
+    if (inventedClaim(t, pack)) return 'invented_claim: team/expert dawa data mein nahi';
+    if (serviceAddressAsk(t, text, products)) return 'service_address: service par address maanga';
+    const g = checkHallucination(t, pack, text);
+    if (!g.ok) return 'hallucination_guard rejected: ' + g.rejectedTokens.join(', ');
+    return '';
+  };
+  let rejectReason = validate(txt);
+  if (rejectReason) {
+    // Ek corrective retry: guard reject par seedha stored-facts
+    // fallback farigh lagta hai; AI ko wajah bata kar dobara mauqa do.
+    try {
+      const retry = await ask({
+        prompt: prompt + '\n\nIMPORTANT: Pichla jawab reject hua (' + rejectReason + '). Ab sirf knowledge pack wale facts/numbers istemal karo, koi naya number/offer/free/discount mat likho jo pack mein na ho, service par address mat maango. Apne alfaaz mein 2-4 lines ka jawab do.',
+        system: undefined,
+      });
+      const retryTxt = cleanAnswer((typeof retry === 'string' ? retry : retry.text || '').trim());
+      if (retryTxt && !validate(retryTxt)) { txt = retryTxt; ai = retry; rejectReason = ''; }
+    } catch {}
+  }
+  if (rejectReason) throw new Error(rejectReason);
   // Price sawal par jawab mein price lazmi: generic 'cost details
   // par depend karti hai' qabool nahi jab knowledge mein price hai
   // (2026-12-27 retest: college price 9,999 FAQ mein thi, AI ne
