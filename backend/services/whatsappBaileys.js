@@ -731,6 +731,17 @@ async function initBaileysInner(userId, io, opts = {}) {
       }
       if (reply.provider) console.log('🧠 AI provider:', reply.provider);
       const label = reply.source || '';
+      // Naam abhi tak unknown aur aaj ka welcome hook naam wali line
+      // ke baghair gaya (aaj pehle poochha tha, 30-min re-ask gate
+      // band) to jawab ke aakhir mein ek dafa naam poochh lo
+      // (2026-12-31 college retest: naam kabhi poochha hi nahi gaya
+      // customer ki nazar mein). Hook roz ek dafa, is liye ye bhi
+      // roz zyada se zyada ek dafa.
+      if (!customerAddressEarly && hookPending && !/naam kya hai/i.test(hookPending)
+          && !/naam kya hai/i.test(reply.text || '')) {
+        reply.text = `${reply.text}\n\nWaise, aap ka naam kya hai? Taake main aap ko izzat se naam le kar bula sakoon 😊`;
+        try { await Chat.updateOne({ userId: id, contactId: from }, { $set: { nameAskedAt: new Date() } }, { upsert: true }); } catch {}
+      }
       const outText = withHook(reply.text);
       reply.text = outText;
       await sendTypingAndReply(id, from, outText, presenceJid);
