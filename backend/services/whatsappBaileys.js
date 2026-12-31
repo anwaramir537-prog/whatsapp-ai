@@ -501,14 +501,14 @@ async function initBaileysInner(userId, io, opts = {}) {
         let mediaContext = '';
         let mediaResume = '';
         try {
-          const chatDoc = await Chat.findOne({ userId: id, contactId: from }).select('orderState productContext').lean();
+          const chatDoc = await withTimeout(Chat.findOne({ userId: id, contactId: from }).select('orderState productContext').lean(), 5000, 'media context');
           mediaContext = chatDoc?.orderState?.product || chatDoc?.orderState?.lastProduct || chatDoc?.productContext?.product || '';
           mediaResume = resumePrompt(chatDoc?.orderState || null);
         } catch {}
         let historyText = '';
         if (!mediaContext) {
           try {
-            const recent = await Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean();
+            const recent = await withTimeout(Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean(), 5000, 'media history');
             historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
           } catch {}
         }
@@ -543,7 +543,7 @@ async function initBaileysInner(userId, io, opts = {}) {
             ? `Maazrat, ${mediaContext} ki matching picture abhi available nahi hai. Aap kis product ya service ki picture chahte hain?${mediaResume ? ' ' + mediaResume : ''}`
             : 'Ji bilkul, konsi cheez ki picture chahiye? Naam ya product bata dein.'));
           try { await sendTypingAndReply(id, from, ask, presenceJid); }
-          catch { await sock.sendMessage(from, { text: ask }); }
+          catch { try { await withTimeout(sock.sendMessage(from, { text: ask }), 15000, 'media fallback'); } catch {} }
           try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
           return;
         }
@@ -553,7 +553,7 @@ async function initBaileysInner(userId, io, opts = {}) {
           try {
             const sorry = 'Maazrat, picture abhi bhejne mein masla aya. Thori dair baad dobara likh dein, main bhej dunga.';
             try { await sendTypingAndReply(id, from, sorry, presenceJid); }
-            catch { await sock.sendMessage(from, { text: sorry }); }
+            catch { try { await withTimeout(sock.sendMessage(from, { text: sorry }), 15000, 'media sorry fallback'); } catch {} }
             await Message.create({ userId: id, contactId: from, role: 'assistant', text: sorry, source: 'media' });
           } catch {}
           return;
@@ -674,7 +674,7 @@ async function initBaileysInner(userId, io, opts = {}) {
         } catch {}
         const ask = withHook(withAddress(`Maazrat, is ki picture abhi mere paas available nahi hai.${resume ? ' ' + resume : ' Konsi cheez ki picture chahiye, naam likh dein.'}`));
         try { await sendTypingAndReply(id, from, ask, presenceJid); }
-        catch { await sock.sendMessage(from, { text: ask }); }
+        catch { try { await withTimeout(sock.sendMessage(from, { text: ask }), 15000, 'media guard fallback'); } catch {} }
         try { await Message.create({ userId: id, contactId: from, role: 'assistant', text: ask, source: 'media' }); } catch {}
         return;
       }

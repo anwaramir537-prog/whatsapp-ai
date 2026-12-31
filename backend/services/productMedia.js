@@ -8,11 +8,13 @@ const { withTimeout } = require('../utils/withTimeout');
 const MEDIA_WORDS = new Set([
   'picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images',
   'video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips',
-  'tasveer', 'tasaveer', 'tasvir', 'tasver', 'poster', 'posters', 'sample',
+  'tasveer', 'tasaveer', 'tasvir', 'tasver', 'tasweer', 'poster', 'posters', 'postar', 'sample',
+  'pickuture', 'pickture', 'pikchar', 'pikture', 'pichar', 'picchar', 'pictur', 'picter', 'photu', 'phootu', 'vidoe', 'vidiyo',
   'design', 'dezain', 'desgin', 'layout', 'namuna', 'namoonah',
 ]);
-const VIDEO_WORDS = new Set(['video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'clip', 'clips']);
-const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir', 'tasver', 'poster', 'posters', 'sample', 'design', 'dezain', 'desgin', 'layout', 'namuna', 'namoonah']);
+const VIDEO_WORDS = new Set(['video', 'videos', 'vedio', 'vedios', 'vido', 'vidio', 'vidoe', 'vidiyo', 'clip', 'clips']);
+const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', 'fotos', 'pic', 'pics', 'image', 'images', 'tasveer', 'tasaveer', 'tasvir', 'tasver', 'tasweer', 'poster', 'posters', 'postar', 'sample',
+  'pickuture', 'pickture', 'pikchar', 'pikture', 'pichar', 'picchar', 'pictur', 'picter', 'photu', 'phootu', 'vidoe', 'vidiyo', 'design', 'dezain', 'desgin', 'layout', 'namuna', 'namoonah']);
 // Maang ke aam lafz product ki pehchan nahi hain. Seller ne kisi media
 // par keyword "demo" / "video" / "picture" lagaya ho to woh akela
 // full score le kar asal context wale poster ko hara deta tha
@@ -26,25 +28,52 @@ const INTENT_WORDS = new Set([
   'woh', 'wo', 'mujhe', 'mujay', 'muje', 'apna', 'apni', 'zara', 'to',
 ]);
 
+// Typo tolerance (2026-12-29: "demo pickuture bhej do" — customer
+// picture ghalat likhe tab bhi maang samjho). Pehla harf wohi +
+// edit distance <=2, sirf lambay media lafzon par, taake aam lafz
+// galti se media na ban jayein.
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  }
+  return d[a.length][b.length];
+}
+const FUZZY_IMAGE = ['picture', 'photo', 'poster', 'tasveer', 'design'];
+const FUZZY_VIDEO = ['video'];
+function fuzzyKind(tok) {
+  if (!tok || tok.length < 5) return null;
+  for (const w of FUZZY_VIDEO) if (tok[0] === w[0] && editDistance(tok, w) <= 2) return 'video';
+  for (const w of FUZZY_IMAGE) if (tok[0] === w[0] && editDistance(tok, w) <= 2) return 'image';
+  return null;
+}
+function isDemoWord(tok) { return /^(demo|damo|demmo|deemo)$/.test(tok || ''); }
+
 function tokens(text) {
   return normalize(text).split(' ').filter(Boolean);
 }
 
 // "Demo bhej de please" bhi media maang hai (2026-12-28: demo lafz
 // media trigger nahi tha, is liye poster ki jagah order field bhar gaya).
-const DEMO_REQUEST = /(\bdemo\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\bdemo\b|^\s*demo\s*[.!?]?\s*$|ڈیمو)/i;
+const DEMO_REQUEST = /(\b(demo|damo|demmo|deemo)\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\b(demo|damo|demmo|deemo)\b|^\s*(demo|damo|demmo|deemo)\s*[.!?]?\s*$|ڈیمو)/i;
 const URDU_MEDIA = /(تصویر|فوٹو|ویڈیو|ڈیمو)/;
 const DESIGN_REQUEST = /\b(design|dezain|desgin|layout|sample|namuna|namoonah)\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhao|dikhayein|chahiye|chahye|send|karo)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\b(design|dezain|layout|sample|namuna)\b/i;
 function wantsMedia(text) {
   const toks = tokens(text);
   if (toks.some((t) => MEDIA_WORDS.has(t) && !['design','dezain','desgin','layout','sample','namuna','namoonah'].includes(t))) return true;
+  const hasSendVerb = toks.some((t) => ['bhej','bhejo','bhejein','bajo','de','do','dein','dikha','dikhao','send','chahiye','chahye','milega','karo'].includes(t));
+  if (toks.some((t) => fuzzyKind(t) && (hasSendVerb || editDistance(t, 'design') > 2))) return true;
+  // Demo + koi bhi bhejne wala lafz = media maang, picture ka lafz
+  // ghalat likha ho ya ho hi na.
+  if (toks.some(isDemoWord) && toks.some((t) => ['bhej','bhejo','bhejein','bajo','de','do','dein','dikha','dikhao','send','chahiye','chahye','milega','karo'].includes(t))) return true;
   return DESIGN_REQUEST.test(String(text || '')) || DEMO_REQUEST.test(String(text || '')) || URDU_MEDIA.test(String(text || ''));
 }
 
 function requestedKind(text) {
   const toks = tokens(text);
-  if (toks.some((t) => VIDEO_WORDS.has(t)) || /ویڈیو/.test(String(text || ''))) return 'video';
-  if (toks.some((t) => IMAGE_WORDS.has(t)) || /(تصویر|فوٹو)/.test(String(text || ''))) return 'image';
+  if (toks.some((t) => VIDEO_WORDS.has(t) || fuzzyKind(t) === 'video') || /ویڈیو/.test(String(text || ''))) return 'video';
+  if (toks.some((t) => IMAGE_WORDS.has(t) || fuzzyKind(t) === 'image') || /(تصویر|فوٹو)/.test(String(text || ''))) return 'image';
   // Sirf "demo bhej do" = poster/picture maang hai, video nahi.
   // Video tabhi jayegi jab customer saaf video/clip kahe.
   if (DEMO_REQUEST.test(String(text || ''))) return 'image';
@@ -53,7 +82,7 @@ function requestedKind(text) {
 
 // Naam/keyword ke sirf khaas lafz; maang wale aam lafz hata kar.
 function termTokens(term) {
-  return [...new Set(tokens(term).filter((t) => !INTENT_WORDS.has(t)))];
+  return [...new Set(tokens(term).filter((t) => !INTENT_WORDS.has(t) && !fuzzyKind(t) && !isDemoWord(t)))];
 }
 
 // With .lean(), Mongoose returns Buffer fields as BSON Binary objects, which
