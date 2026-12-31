@@ -519,7 +519,10 @@ async function initBaileysInner(userId, io, opts = {}) {
         let historyText = '';
         try {
           const recent = await withTimeout(Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean(), 5000, 'media history');
-          historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
+          // Har message alag segment (newline) taake pickMedia sab
+          // se taza topic pehchan sakay; slice(-1500) naye messages
+          // rakhta hai, slice(0,...) purane rakh kar naye kaat deta tha.
+          historyText = recent.reverse().map((m) => m.text || '').join('\n').slice(-1500);
         } catch {}
         if (wantsMedia(text)) { setStage('media-lookup'); handlerDiag.lastMediaAt = new Date().toISOString(); handlerDiag.lastMediaResult = 'lookup'; handlerDiag.lastMediaError = null; }
         const media = await withTimeout(findMediaForMessage(id, text, mediaContext, historyText), 10000, 'media lookup');
