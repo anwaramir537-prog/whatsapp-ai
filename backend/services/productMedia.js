@@ -22,7 +22,7 @@ const IMAGE_WORDS = new Set(['picture', 'pictures', 'photo', 'photos', 'foto', '
 // Ye lafz naam/keyword scoring se bahar rahenge; pehchan sirf
 // product ke khaas lafz (college, hotel, suit...) se hogi.
 const INTENT_WORDS = new Set([
-  ...MEDIA_WORDS, 'demo', 'bhej', 'bhejo', 'bhejein', 'bajo', 'de', 'do', 'dein',
+  ...MEDIA_WORDS, 'demo', 'bhej', 'bhejo', 'bhejein', 'bhejain', 'bhejen', 'bajo', 'bajain', 'de', 'do', 'dein', 'dain', 'dijiye', 'dijye',
   'dikha', 'dikhao', 'dikhayein', 'chahiye', 'chahye', 'please', 'plz',
   'ki', 'ka', 'ke', 'kay', 'hai', 'ha', 'mein', 'par', 'aur', 'yeh', 'ye',
   'woh', 'wo', 'mujhe', 'mujay', 'muje', 'apna', 'apni', 'zara', 'to',
@@ -50,23 +50,51 @@ function fuzzyKind(tok) {
 }
 function isDemoWord(tok) { return /^(demo|damo|demmo|deemo)$/.test(tok || ''); }
 
+// Bhejne ke tamam aam andaaz (2026-12-31: "Kali website ka demo
+// bhej de" par poster nahi aya). de/do/dain/dijiye/bhejo/bhejain
+// sab ek hi maang hai, koi variant khamoshi na bane.
+const SEND_VERBS = new Set([
+  'bhej', 'bhejo', 'bhejein', 'bhejain', 'bhejen', 'bajo', 'bajain',
+  'de', 'do', 'dein', 'dain', 'dijiye', 'dijye', 'dikha', 'dikhao',
+  'dikhayein', 'dikhain', 'send', 'chahiye', 'chahye', 'milega',
+  'milegi', 'milayga', 'karo', 'kar', 'please', 'plz',
+]);
+const SEND_VERB_RE = '(?:bhej|bhejo|bhejein|bhejain|bhejen|bajo|bajain|de|do|dein|dain|dijiye|dijye|dikha|dikhao|dikhayein|dikhain|send|chahiye|chahye|milega|milegi|milayga|karo|kar|please|plz)';
+
+// Customer product ka naam apne andaaz mein likhta hai: "Kali"
+// college ke liye (kaalij ki boli hui shakal), "colage/collage"
+// aam ghaltiyan. Alias sirf scoring ke liye hai, asal lafz bhi
+// rehta hai.
+const TOKEN_ALIASES = {
+  kali: 'college', kalij: 'college', kalej: 'college',
+  colage: 'college', collage: 'college', collge: 'college',
+  colege: 'college', onlin: 'online', resturent: 'restaurant',
+  resturant: 'restaurant', clinik: 'clinic', websit: 'website',
+  webiste: 'website', shoping: 'shopping',
+};
+function withAliases(tokSet) {
+  const out = new Set(tokSet);
+  for (const t of tokSet) if (TOKEN_ALIASES[t]) out.add(TOKEN_ALIASES[t]);
+  return out;
+}
+
 function tokens(text) {
   return normalize(text).split(' ').filter(Boolean);
 }
 
 // "Demo bhej de please" bhi media maang hai (2026-12-28: demo lafz
 // media trigger nahi tha, is liye poster ki jagah order field bhar gaya).
-const DEMO_REQUEST = /(\b(demo|damo|demmo|deemo)\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhayein|dikhao|chahiye|chahye|please|plz|milega|milegi|milayga|send|karo|kar|hai|ha)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\b(demo|damo|demmo|deemo)\b|^\s*(demo|damo|demmo|deemo)\s*[.!?]?\s*$|ڈیمو)/i;
+const DEMO_REQUEST = new RegExp('(\\b(demo|damo|demmo|deemo)\\b[^.?!]*\\b' + SEND_VERB_RE + '\\b|\\b(bhej|bhejo|bhejain|dikha|dikhao|send)\\b[^.?!]*\\b(demo|damo|demmo|deemo)\\b|^\\s*(demo|damo|demmo|deemo)\\s*[.!?]?\\s*$|ڈیمو)', 'i');
 const URDU_MEDIA = /(تصویر|فوٹو|ویڈیو|ڈیمو)/;
-const DESIGN_REQUEST = /\b(design|dezain|desgin|layout|sample|namuna|namoonah)\b[^.?!]*\b(bhej|bhejo|bhejein|bajo|de|do|dein|dikha|dikhao|dikhayein|chahiye|chahye|send|karo)\b|\b(bhej|bhejo|dikha|dikhao|send)\b[^.?!]*\b(design|dezain|layout|sample|namuna)\b/i;
+const DESIGN_REQUEST = new RegExp('\\b(design|dezain|desgin|layout|sample|namuna|namoonah)\\b[^.?!]*\\b' + SEND_VERB_RE + '\\b|\\b(bhej|bhejo|bhejain|dikha|dikhao|send)\\b[^.?!]*\\b(design|dezain|layout|sample|namuna)\\b', 'i');
 function wantsMedia(text) {
   const toks = tokens(text);
   if (toks.some((t) => MEDIA_WORDS.has(t) && !['design','dezain','desgin','layout','sample','namuna','namoonah'].includes(t))) return true;
-  const hasSendVerb = toks.some((t) => ['bhej','bhejo','bhejein','bajo','de','do','dein','dikha','dikhao','send','chahiye','chahye','milega','karo'].includes(t));
+  const hasSendVerb = toks.some((t) => SEND_VERBS.has(t));
   if (toks.some((t) => fuzzyKind(t) && (hasSendVerb || editDistance(t, 'design') > 2))) return true;
   // Demo + koi bhi bhejne wala lafz = media maang, picture ka lafz
   // ghalat likha ho ya ho hi na.
-  if (toks.some(isDemoWord) && toks.some((t) => ['bhej','bhejo','bhejein','bajo','de','do','dein','dikha','dikhao','send','chahiye','chahye','milega','karo'].includes(t))) return true;
+  if (toks.some(isDemoWord) && toks.some((t) => SEND_VERBS.has(t))) return true;
   return DESIGN_REQUEST.test(String(text || '')) || DEMO_REQUEST.test(String(text || '')) || URDU_MEDIA.test(String(text || ''));
 }
 
@@ -100,9 +128,8 @@ function withBuffer(item) {
 // A match needs media intent (picture/video/photo/tasveer...) plus the
 // product's name (or most of its name + keyword tokens) in the message.
 function pickMedia(items, text, contextProduct = '', historyText = '') {
-  if (!contextProduct && historyText) contextProduct = historyText;
   if (!wantsMedia(text)) return null;
-  const msg = new Set(tokens(text));
+  const msg = withAliases(new Set(tokens(text)));
   if (!items.length) return null;
 
   // Type-aware: picture/demo maang par sirf image, video maang par
@@ -172,7 +199,7 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     // Barabar score par chalti baat ka context faisla karega; context
     // bhi na mile to andaze se pehli media nahi — null, taake bot
     // saaf poochhe konsi picture chahiye.
-    const ctx = new Set(tokens(contextProduct).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)));
+    const ctx = withAliases(new Set(tokens(`${contextProduct} ${historyText}`).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t))));
     if (ctx.size) {
       const byContext = tied
         .map((s) => ({
@@ -199,11 +226,17 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
   // hota — chalti baat ka product context hi poster chunta hai
   // (College / School Website -> college poster). Context ho aur
   // match na mile to random poster kabhi nahi.
+  // Chalti baat (history) purane order context se zyada taza hai:
+  // pehle Online Shop ki baat, phir College ki, phir "demo bhej
+  // de" — poster College ka jana chahiye, purana context nahi
+  // jeetna chahiye. History score ko zyada wazan do.
   const ctxTokens = [...new Set(tokens(contextProduct).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)))];
-  if (ctxTokens.length) {
-    const ctxSet = new Set(ctxTokens);
+  const histTokens = [...new Set(tokens(historyText).filter((t) => t.length >= 4 && !INTENT_WORDS.has(t)))];
+  if (ctxTokens.length || histTokens.length) {
+    const ctxSet = withAliases(new Set(ctxTokens));
+    const histSet = withAliases(new Set(histTokens));
     const ctxScored = eligible
-      .map((it) => ({ item: it, score: itemScore(it, ctxSet) }))
+      .map((it) => ({ item: it, score: itemScore(it, histSet) * 2 + itemScore(it, ctxSet) }))
       .filter((s) => s.score > 0)
       .sort((a, b) => b.score - a.score);
     if (!ctxScored.length) return null;
@@ -213,7 +246,7 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     // vs School College Website, generic "Website demo bhej do").
     const exactCtx = tiedCtx
       .map((s) => ({ ...s, nameToks: termTokens(s.item.name || '') }))
-      .filter((s) => s.nameToks.length && s.nameToks.every((t) => ctxSet.has(t)))
+      .filter((s) => s.nameToks.length && s.nameToks.every((t) => histSet.has(t) || ctxSet.has(t)))
       .sort((a, b) => a.nameToks.length - b.nameToks.length);
     if (exactCtx.length && (exactCtx.length === 1 || exactCtx[0].nameToks.length < exactCtx[1].nameToks.length)) return exactCtx[0].item;
     // Duplicate poster tie = wohi poster, pehla bhej do.
@@ -233,7 +266,6 @@ async function findMediaForMessage(userId, text, contextProduct = '', historyTex
   // Context order state se na mile to chalti baat (history) se lo:
   // AI jawab ke baad productContext save nahi hota tha, is liye
   // "Demo bhej do" par poster ruk jata tha (2026-12-28 retest).
-  if (!contextProduct && historyText) contextProduct = historyText;
   if (!wantsMedia(text)) return null;
   // Pehle sirf metadata (naam/keywords/kind) — har media ka data
   // (ad video ke MBs) har maang par load karna slow/crash risk hai.

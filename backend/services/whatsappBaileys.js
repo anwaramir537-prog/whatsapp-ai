@@ -474,7 +474,11 @@ async function initBaileysInner(userId, io, opts = {}) {
         (/naam kya hai/i.test(String(hookSentText || '')) ||
           (nameAskedAtMs > 0 && Date.now() - nameAskedAtMs < 15000) ||
           shouldAskNameFirst(chatDoc, todayPKT()));
-      if (namePromptJustIssued) {
+      // Demo/picture maang naam wale gate par kabhi na ruke
+      // (2026-12-31 "Kali website ka demo bhej de" par poster nahi
+      // aya, media diag par koi attempt bhi record nahi hua).
+      // Poster pehle, naam baad mein poochha ja sakta hai.
+      if (namePromptJustIssued && !wantsMedia(text)) {
         const greetingOnly = /^(hi|hello|hey|salam|assalamualaikum|assalamu alaikum|aoa|ok|okay|theek|theek hai|ji|haan|han|thanks|shukriya)[.! ]*$/i.test(String(text || '').trim());
         if (!greetingOnly) {
           try { await Chat.updateOne({ userId: id, contactId: from }, { $set: { pendingCustomerIntent: String(text).slice(0, 500) } }, { upsert: true }); } catch {}
@@ -513,12 +517,10 @@ async function initBaileysInner(userId, io, opts = {}) {
           mediaResume = resumePrompt(chatDoc?.orderState || null);
         } catch {}
         let historyText = '';
-        if (!mediaContext) {
-          try {
-            const recent = await withTimeout(Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean(), 5000, 'media history');
-            historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
-          } catch {}
-        }
+        try {
+          const recent = await withTimeout(Message.find({ userId: id, contactId: from }).sort({ createdAt: -1 }).limit(8).lean(), 5000, 'media history');
+          historyText = recent.reverse().map((m) => m.text || '').join(' ').slice(0, 1500);
+        } catch {}
         if (wantsMedia(text)) { setStage('media-lookup'); handlerDiag.lastMediaAt = new Date().toISOString(); handlerDiag.lastMediaResult = 'lookup'; handlerDiag.lastMediaError = null; }
         const media = await withTimeout(findMediaForMessage(id, text, mediaContext, historyText), 10000, 'media lookup');
         if (media) {
