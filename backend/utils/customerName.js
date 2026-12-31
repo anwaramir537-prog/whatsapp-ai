@@ -128,9 +128,18 @@ function recoverCustomerName(chatDoc) {
 // Name-first gate: unknown name + not asked today => ask before answering,
 // even for an existing same-day chat where welcome hook already fired
 // (2026-12-29 05:40 retest: hook claimed earlier, name never asked).
-function shouldAskNameFirst(chatDoc, today) {
+function shouldAskNameFirst(chatDoc, today, now = Date.now()) {
   if (!chatDoc) return true;
   if (recoverCustomerName(chatDoc)) return false;
-  return nameAskFor(chatDoc, today).includes('naam kya hai');
+  if (chatDoc.customerName) return true; // ghalat stored naam (Hi) self-heal
+  if (!chatDoc.nameAskedAt) return true;
+  const askedMs = new Date(chatDoc.nameAskedAt).getTime();
+  if (!askedMs || todayPKT(new Date(askedMs)) !== today) return true;
+  // Aaj poochha tha lekin naam phir bhi nahi mila aur 30 minute se
+  // zyada ho gaye (2026-12-29 06:01 retest: purani chat mein naam
+  // kabhi dobara nahi poochha gaya) — ek dafa phir izzat se poochho,
+  // asal sawal pending intent mein mehfooz rahega. 30 minute ke
+  // andar dobara nahi, customer trap nahi hoga.
+  return now - askedMs >= 30 * 60 * 1000;
 }
 module.exports = { extractCustomerName, extractAddressCorrection, addressFor, humanFirst, cleanName, isValidCustomerName, nameAskFor, todayPKT, recoverCustomerName, shouldAskNameFirst };
