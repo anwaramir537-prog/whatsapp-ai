@@ -155,9 +155,20 @@ function rankFAQItems(items, text, { limit = 12, history = [] } = {}) {
     .find((m) => String(m.role || '').toLowerCase() === 'user');
   const context = lastCustomer ? (lastCustomer.content || lastCustomer.text || '') : '';
   const scored = new Map();
+  // Distinctive-word bonus (2026-12-31 college retest): generic FAQ
+  // "Website banwani hai" containment se 1.175 score le kar college
+  // wale specific facts ko daba raha tha, kyun ke "website/banwani"
+  // har entry mein aam hain. Jo query lafz dataset mein nadir hai
+  // (college, hotel, suit) aur sawal mein mile, usay bonus do.
+  const df = new Map();
+  for (const it of list) for (const w of new Set(meaningfulWords(it.question))) df.set(w, (df.get(w) || 0) + 1);
+  const rareWords = (query) => meaningfulWords(query).filter((w) => { const d = df.get(w) || 0; return d >= 5 && d <= list.length * 0.15; });
   const addScores = (query, weight) => {
+    const rare = rareWords(query);
     for (const it of list) {
-      const s = (matchScore(query, it.question) + 0.35 * matchScore(query, it.answer || '')) * weight;
+      const qWords = meaningfulWords(it.question);
+      const rareHits = rare.filter((w) => qWords.some((y) => wordMatch(w, y))).length;
+      const s = (matchScore(query, it.question) + 0.35 * matchScore(query, it.answer || '') + Math.min(0.7, rareHits * 0.35)) * weight;
       if (s <= 0) continue;
       const key = String(it._id || it.question);
       const prev = scored.get(key);

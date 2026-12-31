@@ -12,6 +12,14 @@ async function fetchJsonWithTimeout(url, options, timeoutMs = 15000) {
   }
 }
 
+const lastAiStatus = { lastOkAt: null, lastProvider: null, lastError: null, lastErrorAt: null };
+function aiHealth() {
+  return {
+    configured: { gemini: !!process.env.GEMINI_API_KEY, groq: !!process.env.GROQ_API_KEY, deepseek: !!process.env.DEEPSEEK_API_KEY },
+    model: resolveGeminiModel(process.env.AI_MODEL_GEMINI),
+    ...lastAiStatus,
+  };
+}
 async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, system }) {
   if (!prompt) throw new Error('prompt required');
   const order = buildProviderOrder(provider);
@@ -24,8 +32,9 @@ async function askAI({ provider = process.env.AI_PROVIDER || 'gemini', prompt, s
       else if (p === 'deepseek') out = await deepseek(prompt, system);
       else continue;
       console.log('🧠 AI provider used:', p);
+      lastAiStatus.lastOkAt = new Date().toISOString(); lastAiStatus.lastProvider = p;
       return out;
-    } catch (e) { console.warn('AI provider failed:', p, e?.message || e); lastErr = e; }
+    } catch (e) { console.warn('AI provider failed:', p, e?.message || e); lastErr = e; lastAiStatus.lastError = `${p}: ${e?.message || e}`.slice(0, 300); lastAiStatus.lastErrorAt = new Date().toISOString(); }
   }
   if (lastErr) throw lastErr;
   throw new Error('no provider available');
@@ -178,4 +187,4 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   }
 }
 
-module.exports = { askAI, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL, fetchJsonWithTimeout };
+module.exports = { askAI, aiHealth, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL, fetchJsonWithTimeout };
