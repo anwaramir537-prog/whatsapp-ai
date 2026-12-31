@@ -29,6 +29,7 @@
     "puppeteer": "^24.29.0",
     "qrcode": "^1.5.3",
     "qrcode-terminal": "^0.12.0",
+    "sharp": "^0.34.0",
     "socket.io": "^4.8.1",
     "whatsapp-ai-backend": "file:",
     "whatsapp-web.js": "^1.34.1"
