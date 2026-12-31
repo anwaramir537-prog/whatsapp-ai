@@ -18,11 +18,21 @@ const GROQ_MODEL = 'openai/gpt-oss-120b';
 // lastError 2026-12-31 19:29 PKT) — fallback model par jaana matlab
 // pakki nakami. Primary fail ho to wohi primary ek dafa retry.
 function resolveGroqModel(raw) { return String(raw || '').trim() || GROQ_MODEL; }
+// Env value sirf spaces ho to woh key nahi hai. Presence hamesha
+// trim ke baad check karo, aur call mein bhi trimmed key bhejo —
+// copy-paste ki trailing space/newline key ko kharab na kare.
+function envKey(name) { return String(process.env[name] || '').trim(); }
+function hasKey(name) { return envKey(name).length > 0; }
 function aiHealth() {
   const order = buildProviderOrder(process.env.AI_PROVIDER || 'gemini');
   const provider = order[0] || null;
   return {
-    configured: { gemini: !!process.env.GEMINI_API_KEY, groq: !!process.env.GROQ_API_KEY, deepseek: !!process.env.DEEPSEEK_API_KEY },
+    configured: { gemini: hasKey('GEMINI_API_KEY'), groq: hasKey('GROQ_API_KEY'), deepseek: hasKey('DEEPSEEK_API_KEY') },
+    // Sirf lambai (value kabhi nahi): 0 = server ko khaali mili,
+    // >0 = value server tak pahunchi hai. Screenshot mein naam hona
+    // kafi nahi, Save+deploy ke baad hi value running service ko milti hai.
+    keyLengths: { gemini: envKey('GEMINI_API_KEY').length, groq: envKey('GROQ_API_KEY').length, deepseek: envKey('DEEPSEEK_API_KEY').length },
+    preferredProvider: String(process.env.AI_PROVIDER || 'gemini').trim().toLowerCase(),
     provider,
     model: provider === 'groq' ? resolveGroqModel(process.env.AI_MODEL_GROQ) : resolveGeminiModel(process.env.AI_MODEL_GEMINI),
     ...lastAiStatus,
@@ -65,24 +75,27 @@ function buildProviderOrder(preferredRaw) {
   // 'Gemini' with a capital G (as typed in Render) must still match.
   const preferred = String(preferredRaw || 'gemini').trim().toLowerCase();
   const have = {
-    groq: !!process.env.GROQ_API_KEY,
-    gemini: !!process.env.GEMINI_API_KEY,
-    deepseek: !!process.env.DEEPSEEK_API_KEY,
+    groq: hasKey('GROQ_API_KEY'),
+    gemini: hasKey('GEMINI_API_KEY'),
+    deepseek: hasKey('DEEPSEEK_API_KEY'),
   };
-  // Nasir approved 2026-12-31: "Groq par switch kar do" — Render par
-  // GEMINI_API_KEY mojood nahi, GROQ_API_KEY hai. Explicit groq ya
-  // gemini key missing ho to Groq primary; gemini key wapis aye aur
-  // AI_PROVIDER=gemini ho to Gemini primary (purana sole-provider rule).
+  // Nasir decision 2026-12-31 20:47 PKT: "Gemini ko main kar do" —
+  // Gemini key Render par lag gayi hai, is liye GEMINI_API_KEY ho to
+  // Gemini primary, Groq fallback (limit/failure par). Ye faisla
+  // usi din ke pehle "Groq par switch kar do" ko supersede karta hai,
+  // jo tab tha jab Gemini key khaali thi; is liye purana explicit
+  // AI_PROVIDER=groq ab Gemini key hote hue override nahi karega.
+  // Gemini key na ho to Groq primary (bot band na ho).
   const base = ['gemini', 'groq', 'deepseek'];
   let ordered;
-  if (preferred === 'groq' || !have.gemini) ordered = ['groq', ...base.filter(p => p !== 'groq')];
+  if (have.gemini) ordered = base;
   else if (have[preferred]) ordered = [preferred, ...base.filter(p => p !== preferred)];
-  else ordered = base;
+  else ordered = ['groq', ...base.filter(p => p !== 'groq')];
   return ordered.filter(p => have[p]);
 }
 
 async function gemini(prompt, system) {
-  const key = process.env.GEMINI_API_KEY;
+  const key = envKey('GEMINI_API_KEY');
   const model = resolveGeminiModel(process.env.AI_MODEL_GEMINI);
   if (!key) throw new Error('GEMINI_API_KEY missing');
   const body = {
@@ -106,7 +119,7 @@ async function gemini(prompt, system) {
 }
 
 async function deepseek(prompt, system) {
-  const key = process.env.DEEPSEEK_API_KEY;
+  const key = envKey('DEEPSEEK_API_KEY');
   const model = process.env.AI_MODEL_DEEPSEEK || 'deepseek-chat';
   if (!key) throw new Error('DEEPSEEK_API_KEY missing');
   const body = {
@@ -128,7 +141,7 @@ async function deepseek(prompt, system) {
 }
 
 async function groq(prompt, system) {
-  const key = process.env.GROQ_API_KEY;
+  const key = envKey('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY missing');
   const primary = resolveGroqModel(process.env.AI_MODEL_GROQ);
   try { return await groqCall(prompt, system, key, primary); }
@@ -171,7 +184,7 @@ async function groqCall(prompt, system, key, model) {
 // caller ka flow (screenshot note + seller alert) kabhi na ruke.
 async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   try {
-    const key = process.env.GEMINI_API_KEY;
+    const key = envKey('GEMINI_API_KEY');
     if (!key || !prompt || !imageBuffer?.length) return null;
     // Inline base64 ki had: bohat bari image vision ko nahi bhejte.
     if (imageBuffer.length > 6 * 1024 * 1024) return null;
@@ -214,4 +227,4 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   }
 }
 
-module.exports = { askAI, aiHealth, askGeminiVision, resolveGeminiModel, resolveGroqModel, buildProviderOrder, GEMINI_MODEL, GROQ_MODEL, fetchJsonWithTimeout };
+module.exports = { askAI, aiHealth, hasKey, envKey, askGeminiVision, resolveGeminiModel, resolveGroqModel, buildProviderOrder, GEMINI_MODEL, GROQ_MODEL, fetchJsonWithTimeout };
