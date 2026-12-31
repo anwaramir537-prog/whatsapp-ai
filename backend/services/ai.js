@@ -13,10 +13,16 @@ async function fetchJsonWithTimeout(url, options, timeoutMs = 15000) {
 }
 
 const lastAiStatus = { lastOkAt: null, lastProvider: null, lastError: null, lastErrorAt: null };
+const GROQ_MODEL = 'openai/gpt-oss-120b';
+const GROQ_FALLBACK_MODEL = 'llama-3.3-70b-versatile';
+function resolveGroqModel(raw) { return String(raw || '').trim() || GROQ_MODEL; }
 function aiHealth() {
+  const order = buildProviderOrder(process.env.AI_PROVIDER || 'gemini');
+  const provider = order[0] || null;
   return {
     configured: { gemini: !!process.env.GEMINI_API_KEY, groq: !!process.env.GROQ_API_KEY, deepseek: !!process.env.DEEPSEEK_API_KEY },
-    model: resolveGeminiModel(process.env.AI_MODEL_GEMINI),
+    provider,
+    model: provider === 'groq' ? resolveGroqModel(process.env.AI_MODEL_GROQ) : resolveGeminiModel(process.env.AI_MODEL_GEMINI),
     ...lastAiStatus,
   };
 }
@@ -61,11 +67,15 @@ function buildProviderOrder(preferredRaw) {
     gemini: !!process.env.GEMINI_API_KEY,
     deepseek: !!process.env.DEEPSEEK_API_KEY,
   };
-  // Gemini pehle: Groq free tier ki roz ki limit jaldi khatam hoti hai
-  // (2026-12-18 logs: RPD 100/100), Gemini primary ho to fallback
-  // par jana hi nahi parta.
+  // Nasir approved 2026-12-31: "Groq par switch kar do" — Render par
+  // GEMINI_API_KEY mojood nahi, GROQ_API_KEY hai. Explicit groq ya
+  // gemini key missing ho to Groq primary; gemini key wapis aye aur
+  // AI_PROVIDER=gemini ho to Gemini primary (purana sole-provider rule).
   const base = ['gemini', 'groq', 'deepseek'];
-  const ordered = have.gemini ? base : [preferred, ...base.filter(p => p !== preferred)];
+  let ordered;
+  if (preferred === 'groq' || !have.gemini) ordered = ['groq', ...base.filter(p => p !== 'groq')];
+  else if (have[preferred]) ordered = [preferred, ...base.filter(p => p !== preferred)];
+  else ordered = base;
   return ordered.filter(p => have[p]);
 }
 
@@ -117,8 +127,16 @@ async function deepseek(prompt, system) {
 
 async function groq(prompt, system) {
   const key = process.env.GROQ_API_KEY;
-  const model = process.env.AI_MODEL_GROQ || 'openai/gpt-oss-120b';
   if (!key) throw new Error('GROQ_API_KEY missing');
+  const primary = resolveGroqModel(process.env.AI_MODEL_GROQ);
+  try { return await groqCall(prompt, system, key, primary); }
+  catch (e) {
+    if (primary === GROQ_FALLBACK_MODEL) throw e;
+    console.warn('Groq model failed, fallback model try:', primary, e?.message || e);
+    return groqCall(prompt, system, key, GROQ_FALLBACK_MODEL);
+  }
+}
+async function groqCall(prompt, system, key, model) {
   const body = {
     model,
     messages: [
@@ -187,4 +205,4 @@ async function askGeminiVision({ prompt, imageBuffer, mimetype }) {
   }
 }
 
-module.exports = { askAI, aiHealth, askGeminiVision, resolveGeminiModel, buildProviderOrder, GEMINI_MODEL, fetchJsonWithTimeout };
+module.exports = { askAI, aiHealth, askGeminiVision, resolveGeminiModel, resolveGroqModel, buildProviderOrder, GEMINI_MODEL, GROQ_MODEL, fetchJsonWithTimeout };
