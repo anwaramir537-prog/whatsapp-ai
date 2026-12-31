@@ -43,7 +43,11 @@ function composeStoredFacts(ranked, text) {
   // Sirf top match ke qareeb wale facts: college price par karobar
   // 14,999 wala fact ghusna customer ko confuse karta hai.
   const bestScore = ranked.length ? ranked[0].score : 0;
-  const factFloor = Math.max(RELEVANT_FLOOR, bestScore * 0.55);
+  // 0.55 floor bohat loose tha (2026-12-31 college retest): top
+  // college facts 0.807, lekin 0.54 score wala "Mirpur ke college"
+  // fact bhi stitch ho gaya jo customer ne poochha hi nahi tha.
+  // Sirf top ke qareeb wale facts jodo.
+  const factFloor = Math.max(RELEVANT_FLOOR, bestScore * 0.75);
   for (const r of ranked) {
     if (r.score < factFloor) continue;
     // Relevant floor (0.12) se upar har entry fact hai. Purani 0.3

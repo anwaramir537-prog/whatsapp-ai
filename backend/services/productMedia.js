@@ -156,6 +156,16 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     const top = scored[0].score;
     const tied = scored.filter((s) => top - s.score < 0.01);
     if (tied.length === 1) return tied[0].item;
+    // Exact naam tie-break (2026-12-31 college demo): "College
+    // Website" aur "School College Website" barabar score par tie
+    // ho kar null de dete thay, halanke customer ne saaf college
+    // manga tha. Jis ka poora naam message mein ho aur naam chhota
+    // (zyada exact) ho, wohi jeete.
+    const exact = tied
+      .map((s) => ({ ...s, nameToks: termTokens(s.item.name || '') }))
+      .filter((s) => s.nameToks.length && s.nameToks.every((t) => msg.has(t)))
+      .sort((a, b) => a.nameToks.length - b.nameToks.length);
+    if (exact.length && (exact.length === 1 || exact[0].nameToks.length < exact[1].nameToks.length)) return exact[0].item;
     // Duplicate upload (aik hi naam/keywords dobara) par andaza
     // nahi, wohi poster hai — pehla bhej do, khamoshi nahi.
     if (tied.every((s) => sig(s.item) === sig(tied[0].item))) return tied[0].item;
@@ -199,6 +209,13 @@ function pickMedia(items, text, contextProduct = '', historyText = '') {
     if (!ctxScored.length) return null;
     const tiedCtx = ctxScored.filter((s) => ctxScored[0].score - s.score < 0.01);
     if (tiedCtx.length === 1) return tiedCtx[0].item;
+    // Context tie par bhi exact chhota naam jeete (College Website
+    // vs School College Website, generic "Website demo bhej do").
+    const exactCtx = tiedCtx
+      .map((s) => ({ ...s, nameToks: termTokens(s.item.name || '') }))
+      .filter((s) => s.nameToks.length && s.nameToks.every((t) => ctxSet.has(t)))
+      .sort((a, b) => a.nameToks.length - b.nameToks.length);
+    if (exactCtx.length && (exactCtx.length === 1 || exactCtx[0].nameToks.length < exactCtx[1].nameToks.length)) return exactCtx[0].item;
     // Duplicate poster tie = wohi poster, pehla bhej do.
     if (tiedCtx.every((s) => sig(s.item) === sig(tiedCtx[0].item))) return tiedCtx[0].item;
     // Barabar context score = andaza nahi, honest fallback.

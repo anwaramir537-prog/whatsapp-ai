@@ -52,9 +52,20 @@ function meaningfulWords(text) {
 // Stored answer saaf karo: PDF/CSV import se "Jawab:" / "Sawal:" / "A:"
 // prefix answer ke andar aa jata tha aur bot wohi customer ko bhej deta tha.
 function cleanAnswer(answer) {
-  return String(answer || '')
+  let out = String(answer || '')
     .replace(/^\s*(jawab|sawal|answer|question|a|q)\s*[:\-]\s*/i, '')
     .trim();
+  // 90-char import truncation (2026-12-31 college retest): stored
+  // answer "College website: Admission ki maloomat, courses (FSc, ICS."
+  // customer ko adhoora gaya. Unbalanced '(' wala trailing hissa
+  // kaat do, taake adhoora jumla kabhi verbatim na jaye.
+  const opens = (out.match(/\(/g) || []).length;
+  const closes = (out.match(/\)/g) || []).length;
+  if (opens > closes) {
+    out = out.slice(0, out.lastIndexOf('(')).trim().replace(/[,;:]$/, '');
+    if (out && !/[.!?؟]$/.test(out)) out += '.';
+  }
+  return out;
 }
 
 function normalize(text) {
